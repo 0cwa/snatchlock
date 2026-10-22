@@ -1,0 +1,178 @@
+package net.yanmaani.snatchlock.core
+
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+// A Model consumes the §D.2 feature table; params come from per-model storage.
+fun interface Model {
+    fun evaluate(f: Map<String, Double>, p: Map<String, Double>): Boolean
+}
+
+data class Candidate(
+    val tPeak: Double,
+    val peakMag: Double,
+    val maxFirstDeriv: Double = 0.0,
+    val minSecondDeriv: Double = 0.0,
+    val maxSecondDeriv: Double = 0.0,
+)
+
+object PipelineConfig {
+    const val PEAK_THRESHOLD = 29.4      // ~3 g [CR]
+    const val SCAN_WAIT_MS = 1000.0
+    const val TRIGGER_COOLDOWN_MS = 1000.0
+    const val PRE_START_MS = 3015.0      // window edges per v1.0 §7.2
+    const val PRE_END_MS = 1015.0
+    const val POST_START_MS = 15.0
+    const val POST_END_MS = 1985.0
+    const val EVAL_AT_MS = 3000.0        // t_peak + 3000, event-driven readiness
+    const val MIN_RESAMPLED = 100        // §7.2 gates
+    const val MAX_RESAMPLED = 220
+    const val CV_GATE = 0.35             // [CR] rate-regularity
+    const val FIRST_DERIV_GATE = 0.75    // §7.1 peak gate (OR semantics)
+    const val MIN_SECOND_DERIV_GATE = -0.12
+    const val MAX_SECOND_DERIV_GATE = 0.10
+    const val SCAN_RANGE_BEFORE_MS = 20.0
+    const val SCAN_RANGE_AFTER_MS = 1000.0
+}
+
+fun peakBucket(m: Double): Double =
+    if (m <= 150) 150.0 else if (m <= 250) 250.0 else if (m <= 350) 350.0 else 500.0
+
+// Detection pipeline per v1.0 §7, event-driven: all scheduling resolved at
+// sample-delivery time (the Android layer feeds samples on its detector
+// thread). onVerdict receives (candidate, features, accepted); the model is
+// invoked only when all gates pass.
+class Pipeline(
+    private val model: Model,
+    private val params: Map<String, Double> = emptyMap(),
+    private val onVerdict: (Candidate, Map<String, Double>, Boolean) -> Unit,
+) {
+    val raw = RingBuffer()
+    val res = Resampler()
+
+    var samples = 0; var triggers = 0; var scans = 0; var candidates = 0
+    var cvDiscards = 0; var verdicts = 0
+    private var lastTriggerT = Double.NEGATIVE_INFINITY
+    private val armed = ArrayDeque<Candidate>()   // phase A: awaiting scan
+    private val scanned = ArrayDeque<Candidate>() // awaiting evaluation
+
+    fun onSample(s: Sample) {
+        if (!raw.add(s)) return // non-monotonic dropped, counter in buffer
+        res.add(s)
+        samples++
+
+        // Phase B: scan armed triggers once >= SCAN_WAIT_MS has elapsed.
+        val armedNow = armed.toList()
+        armed.clear()
+        for (c in armedNow) {
+            val last = raw.samples.lastOrNull()?.t ?: c.tPeak
+            if (last - c.tPeak >= PipelineConfig.SCAN_WAIT_MS) {
+                val scannedC = scan(c)
+                scans++
+                if (scannedC != null) { candidates++; scanned.add(scannedC) }
+            } else armed.add(c)
+        }
+
+        // Phase A: arm triggers under cooldown.
+        if (s.mag > PipelineConfig.PEAK_THRESHOLD &&
+            s.t - lastTriggerT > PipelineConfig.TRIGGER_COOLDOWN_MS
+        ) {
+            armed.add(Candidate(tPeak = s.t, peakMag = s.mag))
+            lastTriggerT = s.t
+            triggers++
+        }
+
+        // Evaluation: readiness whenever POST tail is delivered.
+        val evalNow = scanned.toList()
+        scanned.clear()
+        for (c in evalNow) {
+            if (s.t >= c.tPeak + PipelineConfig.POST_END_MS) evaluate(c)
+            else scanned.add(c)
+        }
+    }
+
+    // §7.1 derivative scan over raw samples in [t-20, t+1000].
+    private fun scan(c: Candidate): Candidate? {
+        val inRange = raw.samples.filter {
+            it.t >= c.tPeak - PipelineConfig.SCAN_RANGE_BEFORE_MS &&
+                it.t <= c.tPeak + PipelineConfig.SCAN_RANGE_AFTER_MS
+        }
+        if (inRange.size < 3) return null
+        val d1 = DoubleArray(inRange.size - 1)
+        val d2 = DoubleArray(inRange.size - 2)
+        var maxD1 = Double.NEGATIVE_INFINITY
+        var minD2 = Double.POSITIVE_INFINITY
+        var maxD2 = Double.NEGATIVE_INFINITY
+        for (i in d1.indices) {
+            d1[i] = (inRange[i + 1].mag - inRange[i].mag) / (inRange[i + 1].t - inRange[i].t)
+            if (d1[i] > maxD1) maxD1 = d1[i]
+        }
+        for (i in 0 until d1.size - 1) {
+            d2[i] = (d1[i + 1] - d1[i]) / (inRange[i + 2].t - inRange[i + 1].t)
+            if (d2[i] < minD2) minD2 = d2[i]
+            if (d2[i] > maxD2) maxD2 = d2[i]
+        }
+        val pass = maxD1 >= PipelineConfig.FIRST_DERIV_GATE ||
+            minD2 <= PipelineConfig.MIN_SECOND_DERIV_GATE ||
+            maxD2 >= PipelineConfig.MAX_SECOND_DERIV_GATE
+        if (!pass) return null
+        return c.copy(maxFirstDeriv = maxD1, minSecondDeriv = minD2, maxSecondDeriv = maxD2)
+    }
+
+    // §7.2 gates + §7.3 features + model.
+    private fun evaluate(c: Candidate) {
+        val t = c.tPeak
+        // raw buffer must reach back to PRE start
+        val first = raw.firstT
+        if (first == null || first > t - PipelineConfig.PRE_START_MS) { verdict(false, c, emptyMap()); return }
+
+        val preFrom = res.firstIndexAtOrAfter(t - PipelineConfig.PRE_START_MS)
+        val preEndIdx = res.firstIndexAtOrAfter(t) // sample at/after t_peak included
+        val postFrom = res.firstIndexAtOrAfter(t - PipelineConfig.POST_START_MS)
+        val postTo = res.firstIndexAtOrAfter(t + PipelineConfig.POST_END_MS + 1e-9)
+        val preN = (preEndIdx + 1).coerceAtMost(res.size) - preFrom
+        val postN = postTo.coerceAtMost(res.size) - postFrom
+        if (preFrom >= res.size || postFrom >= res.size ||
+            preN < PipelineConfig.MIN_RESAMPLED || postN < PipelineConfig.MIN_RESAMPLED ||
+            preN > PipelineConfig.MAX_RESAMPLED || postN > PipelineConfig.MAX_RESAMPLED
+        ) { verdict(false, c, emptyMap()); return }
+
+        // CV gate on raw intervals across the full candidate span [CR].
+        val span = raw.samples.filter { it.t >= t - PipelineConfig.PRE_START_MS && it.t <= t + PipelineConfig.POST_END_MS }
+        if (span.size < 3) { verdict(false, c, emptyMap()); return }
+        val dts = DoubleArray(span.size - 1) { span[it + 1].t - span[it].t }
+        var sum = 0.0
+        for (d in dts) sum += d
+        val mean = sum / dts.size
+        var sq = 0.0
+        for (d in dts) sq += (d - mean) * (d - mean)
+        val cv = sqrt(sq / (dts.size - 1)) / mean
+        if (cv > PipelineConfig.CV_GATE) { cvDiscards++; verdict(false, c, emptyMap()); return }
+
+        val pre = Features.extract(res, preFrom, preFrom + preN)
+        val post = Features.extract(res, postFrom, postFrom + postN)
+        val f = HashMap<String, Double>()
+        for ((k, v) in pre) f["PRE.$k"] = v
+        for ((k, v) in post) f["POST.$k"] = v
+        f["DIFF.dRMS"] = (post["RMS"] ?: 0.0) - (pre["RMS"] ?: 0.0)
+        f["peakBucket"] = peakBucket(c.peakMag)
+        f["peakMaxFirstDeriv"] = c.maxFirstDeriv
+        f["peakMinSecondDeriv"] = c.minSecondDeriv
+        f["peakMaxSecondDeriv"] = c.maxSecondDeriv
+        f["t_peak"] = t
+
+        val accept = try { model.evaluate(f, params) } catch (_: Exception) { false }
+        verdict(accept, c, f)
+    }
+
+    private fun verdict(accept: Boolean, c: Candidate, f: Map<String, Double>) {
+        verdicts++
+        onVerdict(c, f, accept)
+    }
+
+    // Called on disarm (v1.0 §6/§7.6): keep pending work, clear raw only if
+    // nothing pending. The Android layer decides persistence details.
+    private val hasPending get() = armed.isNotEmpty() || scanned.isNotEmpty()
+    fun onDisarm(): Boolean =
+        if (!hasPending) { raw.clear(); true } else false
+}
