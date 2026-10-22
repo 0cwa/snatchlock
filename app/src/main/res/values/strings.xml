@@ -5,15 +5,14 @@
     <string name="main_hero_protected">Active</string>
     <string name="main_hero_inactive">Not active</string>
     <string name="main_status_reason_admin">Device admin not enabled.</string>
-    <string name="main_status_reason_turned_off">protection turned off</string>
     <string name="main_no_accelerometer">The device does not have an accelerometer.</string>
     <string name="main_no_accelerometer_warn_title">Warning</string>
     <string name="main_no_accelerometer_warn_body">This device has no accelerometer, so the app will not do anything. This button is enabled for debugging only.</string>
     <string name="main_warning_permissions">NB! Some permissions are not enabled - the app may silently stop working with no warning.</string>
+    <string name="main_warning_admin">NB! Device admin is not enabled - the app will not do anything!</string>
     <string name="main_model_line">Model: %1$s</string>
     <string name="main_lock_now">Lock now</string>
-    <string name="main_lock_confirm_title">Lock now</string>
-    <string name="main_lock_confirm_body">The device will lock now.</string>
+    <string name="main_lock_confirm_title">Lock the device?</string>
     <string name="menu_settings">Settings</string>
 
     <!-- Onboarding -->
@@ -22,7 +21,6 @@
     <string name="onboarding_permissions_rationale_admin">Used to lock the device. Without this the app cannot perform its core function.</string>
     <string name="onboarding_permissions_rationale_restrictions">Used to keep the service running. Without these the app may be disarmed unintentionally.</string>
     <string name="onboarding_continue">Continue</string>
-    <string name="onboarding_model_title">Model</string>
     <string name="onboarding_model_intro">The default model Tree is recommended. If you want to set a custom threshold, use Box. You can also load a custom model.</string>
 
     <!-- Settings -->
@@ -33,12 +31,8 @@
     <string name="settings_admin">Device admin</string>
     <string name="settings_battery">Battery optimization</string>
     <string name="settings_alarms">Exact alarms</string>
-    <string name="admin_enable_hint">Android no longer allows apps to open the admin dialog. Please enable SnatchLock in: Settings → Security &amp; privacy → More security settings → Device admin apps.</string>
-    <string name="chip_granted">granted</string>
+    <string name="admin_enable_hint">Device admin must be enabled by hand (owing to decisions made by Google):\n1. Open Security &amp; privacy in Settings (the button below opens it).\n2. Go to More security &amp; privacy → Device admin.\n3. Try to enable SnatchLock.\n4. Open the Settings app and go to Apps → SnatchLock.\n5. Tap the three dots in the top right corner, select more options, and enable restricted settings.\n6. Go back to Security &amp; privacy → More → Device admin.\n7. Enable SnatchLock.</string>
     <string name="settings_permissions_count">%1$d/%2$d</string>
-    <string name="perms_missing_some">Flick a switch to grant it. Granted rows tick on.</string>
-    <string name="records_state_on">On</string>
-    <string name="records_state_off">Off</string>
     <string name="settings_section_detection">Detection</string>
     <string name="settings_models">Models</string>
     <string name="settings_about">About</string>
@@ -49,17 +43,18 @@
     <string name="models_params_title">Model settings</string>
     <string name="detection_settings_title">Detection settings</string>
     <string name="detection_trigger_gate">Trigger gate</string>
-    <string name="detection_trigger_gate_desc">Raw acceleration magnitude (m/s\u00B2) that starts detection. Higher = fewer locks. 29.4 \u2248 3 g.</string>
-    <string name="settings_permissions_missing">%1$d not granted yet</string>
+    <string name="detection_trigger_gate_desc">Raw acceleration magnitude (m/s\u00B2) that causes the model to run. Higher = less sensitive.</string>
+    <string name="detection_cooldown">Trigger cooldown</string>
+    <string name="detection_cooldown_desc">Minimum time between triggers (ms). Higher = fewer locks.</string>
     <string name="model_import_invalid_generic">unreadable or invalid Lua</string>
     <string name="models_reset_default">Reset to default model</string>
-    <string name="model_params_reset">Reset model parameters to default</string>
+    <string name="model_params_reset">Reset parameters to default</string>
     <string name="model_params_reset_confirm_unnamed">Reset all parameters of %1$s to their defaults?</string>
     <string name="model_no_params">This model has no parameters.</string>
     <string name="models_default_suffix">\u00A0(default model)</string>
     <string name="model_delete_confirm">Delete model %1$s?</string>
     <string name="model_builtin_undeletable">Built-in models cannot be deleted.</string>
-    <string name="model_import_invalid_title">Not a valid model file: %1$s</string>
+    <string name="model_import_invalid_title">Invalid model file</string>
 
     <!-- Sensor check (debug) -->
     <string name="sensor_check_title">Sensor check</string>

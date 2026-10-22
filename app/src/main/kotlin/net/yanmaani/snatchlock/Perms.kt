@@ -34,11 +34,6 @@ object PermChecks {
         (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .isIgnoringBatteryOptimizations(ctx.packageName)
 
-    fun alarmsGranted(ctx: Context) =
-        if (Build.VERSION.SDK_INT >= 31)
-            (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-        else true
-
     fun hasAccel(ctx: Context) =
         (ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager)
             .getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
@@ -56,10 +51,6 @@ object PermChecks {
             "row_battery", ctx.getString(R.string.settings_battery),
             ctx.getString(R.string.onboarding_permissions_rationale_restrictions),
             { batteryGranted(ctx) }) { it.launchBattery() },
-        PermRow(
-            "row_alarms", ctx.getString(R.string.settings_alarms),
-            ctx.getString(R.string.onboarding_permissions_rationale_restrictions),
-            { alarmsGranted(ctx) }) { it.launchAlarms() },
     )
 
     fun allGranted(ctx: Context) = rows(ctx).all { it.granted() }
@@ -91,8 +82,6 @@ abstract class PermsFragmentBase : SnatchLockPrefsFragment() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshRows() }
     private val batteryIntent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshRows() }
-    private val alarmIntent =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshRows() }
 
     fun launchNotif() { notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
     fun requestAdmin() {
@@ -103,17 +92,19 @@ abstract class PermsFragmentBase : SnatchLockPrefsFragment() {
                 putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, ctx.getString(R.string.onboarding_permissions_rationale_admin))
             })
         } else {
-            // SDK 34+: the admin dialog is a no-op for targetSdk>=34 apps; send
-            // the user to Security settings where they enable it by hand.
-            android.widget.Toast.makeText(ctx, R.string.admin_enable_hint, android.widget.Toast.LENGTH_LONG).show()
-            adminIntent.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            // SDK 34+: the admin dialog is a no-op for targetSdk>=34 apps; walk
+            // the user through enabling it by hand (Google's restrictions).
+            androidx.appcompat.app.AlertDialog.Builder(ctx)
+                .setTitle(ctx.getString(R.string.settings_admin))
+                .setMessage(R.string.admin_enable_hint)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    adminIntent.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                }
+                .show()
         }
     }
     fun launchBattery() {
         batteryIntent.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${requireContext().packageName}")))
-    }
-    fun launchAlarms() {
-        alarmIntent.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${requireContext().packageName}")))
     }
 
     protected fun refreshRows() {

@@ -55,7 +55,7 @@ class ModelsFragment : SnatchLockPrefsFragment() {
                     if (slug == ModelStore.DEFAULT_SLUG) ctx.getString(R.string.models_default_suffix) else ""
                 checked = slug == selected
                 setOnPreferenceClickListener { select(slug); true }
-                onLongClick = { maybeDelete(slug); true }
+                if (!store.isBuiltin(slug)) onLongClick = { maybeDelete(slug); true }
             })
         }
         models.addPreference(Preference(ctx).apply {
@@ -63,6 +63,12 @@ class ModelsFragment : SnatchLockPrefsFragment() {
             title = ctx.getString(R.string.models_add_new)
             isPersistent = false
             setOnPreferenceClickListener { filePicker.launch(arrayOf("*/*")); true }
+        })
+        screen.addPreference(Preference(ctx).apply {
+            key = "models_info"
+            summary = ctx.getString(R.string.onboarding_model_intro)
+            isSelectable = false
+            isPersistent = false
         })
 
         // Selected model's parameters live in a subpage (no layout shift).
@@ -133,9 +139,8 @@ class ModelsFragment : SnatchLockPrefsFragment() {
         val slug = try { store.import(uri) } catch (e: Exception) { lastImportError = e.message ?: ""; null }
         if (slug == null) {
             AlertDialog.Builder(requireContext())
-                .setTitle(R.string.models_title)
-                .setMessage(getString(R.string.model_import_invalid_title,
-                    lastImportError.ifEmpty { getString(R.string.model_import_invalid_generic) }))
+                .setTitle(R.string.model_import_invalid_title)
+                .setMessage(lastImportError.ifEmpty { getString(R.string.model_import_invalid_generic) })
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             return

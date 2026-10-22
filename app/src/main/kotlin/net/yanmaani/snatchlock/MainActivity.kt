@@ -98,7 +98,11 @@ class MainFragment : Fragment() {
         val warn = !PermChecks.rows(ctx).all { it.granted() }
         val w = v.findViewById<TextView>(R.id.main_warning)
         w.isVisible = warn
-        w.text = getString(R.string.main_warning_permissions)
+        // missing device admin kills the core function; other perms only risk
+        // silent disarming
+        w.text = getString(
+            if (!PermChecks.adminActive(ctx)) R.string.main_warning_admin
+            else R.string.main_warning_permissions)
         if (warn) w.setOnClickListener {
             startActivity(Intent(ctx, OnboardingActivity::class.java))
         }
@@ -108,7 +112,6 @@ class MainFragment : Fragment() {
     private fun confirmLock() {
         AlertDialog.Builder(requireContext())
             .setTitle(R.string.main_lock_confirm_title)
-            .setMessage(R.string.main_lock_confirm_body)
             .setPositiveButton(R.string.main_lock_now) { _, _ -> doTestLock() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
