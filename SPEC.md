@@ -216,9 +216,8 @@ down until next boot or manual launch (Android guarantees this; do not fight it)
   the scan trigger itself is evaluated per delivered event (a batch
   containing a >3 g sample triggers as soon as it is DELIVERED, whose
   timestamp is the sample's own ts); the phase-B scan waits until the
-  delivered buffer covers `t + 1000 ms`; stage 2's readiness check (§7.2,
-  §7.6) runs per event on the detector thread; and the verdict reschedules
-  by one event interval if the POST tail is missing.
+  delivered buffer covers `t + 1000 ms`; and the ·verdict evaluation
+  [CR] reschedules by one event interval if the POST tail is missing.
 - `onSensorChanged(event)`: use `event.timestamp` (ns, `SystemClock.elapsedRealtimeNanos` epoch).
 - Convert: `t_ms = event.timestamp / 1_000_000`. **Monotonicity guard** [REF:
   the reference logs out-of-order timestamps and counts them; it does NOT
@@ -236,12 +235,13 @@ down until next boot or manual launch (Android guarantees this; do not fight it)
   4 s horizon would evict PRE baseline; even 6 s misses by ~15 ms. Size the
   deque capacity from the §6 rate: at 50 Hz the horizon never holds more
   than ~350 samples, but size ~400 to absorb FIFO-burst catch-up]).
-  [REF note: the reference organizes its sliding window as three interleaved
-  ring-buffer slots rather than one deque, because at scan time several
-  windows may still be alive for different pending candidates. One deque
-  plus per-candidate index arithmetic over the same samples is equivalent
-  for this app — a candidate only consumes its own [t−3015, t+1985] range
-  and never mutates the buffer.]
+  [REF note: the reference keeps a raw buffer and a resampled 100 Hz copy,
+  plus a small array of window-state slots (a trigger-timestamp pair per
+  pending candidate), because several windows may still be alive for
+  different pending candidates. One deque plus per-candidate index
+  arithmetic over the same samples is equivalent for this app — a
+  candidate only consumes its own [t−3015, t+1985] range and never
+  mutates the buffer.]
 - Maintain running `lastMag = sqrt(x²+y²+z²)` for stage 1.
 - On `disarmSensor`: unregister, and **clear the ring buffer** UNLESS a
   verdict evaluation is still pending (§7.6 race note) — in that case skip
@@ -284,27 +284,28 @@ source during this revision]:
    post-trigger data already buffered.]
 
 ```
-SCAN_WAIT_MS = 1000    [CR; reference behavior — see the REF note below]
-TRIGGER_COOLDOWN_MS = 1000  [CR; reference value — see the REF note below]
+SCAN_WAIT_MS = 1000          [REF — literal 1000 ms in the reference's scan gate]
+TRIGGER_COOLDOWN_MS = 1000   [CR; flagged/server-set in the reference — value not
+                             observable; 1000 chosen to match the REF scan-wait]
 ```
 
-[REF on the two 1000 ms values: in the reference, one and the same value is
-used for the phase-B wait (an event must arrive ≥ 1000 ms after the trigger
-before its scan runs) and for the trigger cooldown (a phase-A trigger is
-armed only if it lies more than 1000 ms after the previous window's trigger
-ts). This spec names them separately — `SCAN_WAIT_MS` and
-`TRIGGER_COOLDOWN_MS` — so an implementation can split them later if
-desired; the defaults match the reference exactly.]
+[REF/CR on the two 1000 ms values: the phase-B wait is a literal 1000 ms in
+the reference's scan gate. The trigger cooldown is a separate, server-flagged
+duration whose configured value is not observable in the shipped binary;
+1000 ms is chosen here so the two coincide — by the time one scan finishes,
+any phase-A window armed concurrently is already eligible to be armed again.]
 
 Trigger cooldown [REF predicate, [CR] threshold]: a phase-A trigger timestamp
-is armed only if it lies MORE than `TRIGGER_COOLDOWN_MS` after the previous
-window's trigger ts. (So with the default 1000 ms: by the time one scan
-finishes, any phase-A window armed concurrently is already eligible — its
-trigger ts is by then > 1000 ms old. Consecutive genuine snatches remain
-separately analyzable — a second yank at t+1200 ms arms its own window
-during the first scan and gets scanned right after the first scan
-completes.) Windows whose scan fails arm nothing and never enter the
-cooldown chain. Larger values only slow re-arm.
+is armed only if it lies at least `TRIGGER_COOLDOWN_MS` after the previous
+window's trigger ts (the reference's guard blocks arming while a prior
+window lies within Δ < k, so arming requires Δ ≥ k). (So with the default
+1000 ms: by the time one scan finishes, any phase-A window armed
+concurrently is already eligible — its trigger ts is by then ≥ 1000 ms
+old. Consecutive genuine snatches remain separately analyzable — a second
+yank at t+1200 ms arms its own window during the first scan and gets
+scanned right after the first scan completes.) Windows whose scan fails
+arm nothing and never enter the cooldown chain. Larger values only slow
+re-arm.
 
 For each window whose phase-A trigger ts is `t`, scan RAW BUFFER SAMPLES in the
 time range `[t − 20 ms, t + 1000 ms]` [REF; the reference expresses the two
@@ -330,17 +331,19 @@ False-positive windows are cheap at this stage — they are filtered by the
 §7.4/§7.5 model — which is why the gate is disjunctive.
 
 Pass → candidate with attributes `(t_peak = t, peakMag = mag at the peak
-sample, maxFirstDeriv, minSecondDeriv, maxSecondDeriv)`. Fail → discard
-(release the slot; the cooldown predicate applies to the next window as
-usual). [REF: the reference also marks a diagnostic counter when the
-peak-sample timestamp is NaN — treat as fail.]
+sample (the maximum magnitude over the scan range), maxFirstDeriv,
+minSecondDeriv, maxSecondDeriv)`. Fail → discard (release the slot; the
+cooldown predicate applies to the next window as usual).
 
-The phase-B wait (`t' − t ≥ 1000 ms`) plus a check that the raw sample at
-`t + 1000 ms` already exists in the buffer remove the need for retry loops:
-by the time the wait elapses, the +1000 ms sample is normally present even
-under the §6 batching latency; if it is not (rare device pathologies),
-retry the readiness check on the handler thread with `postDelayed` until it
-is [CR].
+Missing-tail handling [REF: the reference DISCARDS and resets the candidate
+if the raw sample at `t + 1000 ms` is not yet in the buffer at scan time —
+the readiness check is `lastNeededIndex < buffer.length`, a hard failure.
+This app [CR]: retry instead — keep the candidate and re-check readiness on
+the handler thread (postDelayed at one event interval) until the tail
+arrives. Strictly more lenient than the reference and harmless: a candidate
+the reference would have reset is exactly one whose data hasn't arrived
+yet, and events keep flowing; the reset exists only to keep the buffer's
+window-slot state machine simple.]
 
 #### 7.2 Stage 2 — resampling, windows, gates
 
@@ -362,8 +365,9 @@ axis. For each grid time `t` between adjacent raw samples
 `v = (v0·(t1−t) + v1·(t−t0)) / (t1−t0)`.
 All of max/RMS/rangeNorm/meanY/meanZ/meanJerk/maxJerk/PCA2var/Q44/Q75/Q94
 and the qRatios are computed on this ~100 Hz grid; the `arc` feature alone is
-computed in a second pass over a further 20:1-downsampled copy
-(a 360-row intermediate buffer, reference constant).
+computed in a second pass over a 20 Hz re-grid of the feature window
+(50 ms spacing, into a 360-row scratch buffer — reference constant; see
+§7.3).
 Implementation option [CR]: equivalent behavior can be achieved WITHOUT
 maintaining a copy — resampling lazily just-in-time out of the raw buffer at
 evaluation time, as long as the grid definition and interpolation formula are
@@ -395,17 +399,23 @@ specific threshold is not implemented there]: from raw timestamps in
 fabricating fake stillness/motion. Threshold is a tuning default; 0.35 chosen
 as roughly the CV observed at a steady 50 Hz with normal FIFO jitter.
 
-Evaluation scheduling [REF]: when the §7.1 scan yields a candidate AND all
-the §7.2 gates above pass, the reference schedules its intervention decision
-via a delayed task on the handler thread at `EVAL_DELAY_MS` after the scan
-(reference value 2000 ms, server-tunable), i.e. ≈ `t_peak + 3000 ms` overall;
-independently, any later sensor event also re-checks readiness, so a slightly
-late delayed task never delays the verdict by more than one event interval.
+Evaluation timing [REF]: the reference does not schedule the verdict at a
+fixed offset from the trigger. After a scan yields a candidate, the verdict
+state machine runs on a periodic handler tick (a server-flagged interval,
+`postDelayed(runnable, TICK_MS)`), evaluating whichever candidate is pending
+at that tick, plus additional state-machine re-runs triggered by stillness
+and other lifecycle transitions. The 2000 ms figure that appears in the
+reference's setup is the STILL-window duration (how long a quiet segment
+must persist before the stillness gate fires), NOT a verdict delay — the
+two numbers coincidentally match.
+
 This app [CR]: schedule the §7.4/§7.5 evaluation at `t_peak + 3000 ms`
 (Handler.postDelayed on the detector thread, at stage-1 acceptance time).
-When the evaluation fires, re-check the §7.2 gates; if the POST window's tail
-is not yet covered (batching lag), reschedule by one event interval (≤ 20 ms
-at the §6 rate) until it is — see §7.6.
+This collapses the reference's periodic-tick re-runs into one per-candidate
+deadline and keeps the same effective timing (scan at t+1000 ms + 2000 ms
+quiet-settling). When the evaluation fires, re-check the §7.2 gates; if the
+POST window's tail is not yet covered (batching lag), reschedule by one
+event interval (≤ 20 ms at the §6 rate) until it is — see §7.6.
 
 
 #### 7.3 Stage 3 — feature vector
@@ -436,11 +446,18 @@ Q75       quantile(0.75) of same
 Q94       quantile(0.94) of same
 qRatio94  Q94 / Q44
 qRatio75  Q75 / Q44
-arc       mean angle between consecutive vectors, computed on the window
-          downsampled 20:1 (every 20th sample): degrees of
-          acos( dot(a_{i−1},a_i) / (‖a_{i−1}‖·‖a_i‖) ); NaN terms → 0
-          (kept last: requires the 20:1-downsampled pass over the window,
+arc       mean angle between consecutive vectors, computed on a further
+          pass that re-grids the feature window at 20 Hz (50 ms steps,
+          ≈ 40 points per 2 s window; the reference resamples the window
+          into a 360-row scratch buffer at this rate). Degrees of
+          acos( dot(a_{i−1},a_i) / (‖a_{i−1}‖·‖a_i‖) ); NaN terms → 0.
+          (kept last: requires this separate re-grid pass over the window,
           unlike everything above which is single-pass)
+
+          [REF note: this is a 20 Hz RE-GRID, not a "20:1 subsample" — the
+          resampler maps window start/end onto a fixed-rate grid regardless
+          of the 100 Hz feature grid's spacing, so grid points do not
+          generally coincide with resampled-grid samples.]
 
 ΔRMS         POST.RMS − PRE.RMS
 peak bucket  discretize the candidate's peakMag (§7.1) into one of
@@ -667,6 +684,17 @@ Low-priority, ongoing, channel "monitoring":
 ### 11. Documented limitations
 
 1. No lock-screen branding/message (needs signature `LOCK_DEVICE`).
+2. The reference's verdict state machine includes additional suppression
+   paths that this app deliberately does not implement [CR — conscious
+   omission]: vehicle detection via activity recognition, escape-motion
+   validation (a post-snatch sound/motion gate), stillness gating, Wi-Fi
+   / Bluetooth / connection-stability checks, and server-driven rate
+   limiting. In the reference any of these can downgrade a detected snatch
+   to a suppressed state. In this app every candidate that passes
+   §7.2's gates and the §7.4/§7.5 model locks — no contextual suppressors.
+   This trades a higher false-positive risk in contexts the reference
+   would have filtered (driving, sitting with a connected device, etc.)
+   for a simpler, fully-auditable offline pipeline.
 
 ### 12. Test plan (minimum)
 
