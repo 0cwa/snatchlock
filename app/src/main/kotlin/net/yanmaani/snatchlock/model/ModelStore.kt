@@ -62,12 +62,12 @@ class ModelStore(private val context: Context) {
     }
 
     // Internal: validate + store a file. Throws with the validation reason.
+    // TODO: this currently REPLACES an existing model with the same slug;
+    // per TODO.md it must error instead once import paths surface the message.
     @Throws(LuaModelException::class)
     fun store(file: File): String {
         val loaded = engine.load(file.readText(), "import")
         engine.smokeEvaluation(loaded) // never fatal; see engine doc
-        // uniqueness: same slug replaces the old file
-        File(dir, fileFor(loaded.slug).name).let { existing -> if (existing.exists() && existing != file) existing.delete() }
         val dest = File(dir, "${loaded.slug}.lua")
         file.copyTo(dest, overwrite = true)
         return loaded.slug
