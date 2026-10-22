@@ -1,1 +1,1 @@
-Locks the device when it is snatched.
+Locks device upon sudden movement, like Theft Detection Lock.
