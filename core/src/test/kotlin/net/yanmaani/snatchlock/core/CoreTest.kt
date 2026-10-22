@@ -1,0 +1,128 @@
+package net.yanmaani.snatchlock.core
+
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CoreTest {
+
+    private fun peakBuffer() = RingBuffer().apply {
+        var t = 0.0
+        repeat(400) { add(Sample(t, 0.0, 0.0, 9.8)); t += 20.0 }
+    }
+
+    @Test
+    fun quantileNearestRank() {
+        val s = DoubleArray(100) { it.toDouble() } // 0..99
+        assertEquals(50.0, quantile(s, 0.5))   // 0.5*99+0.5 = 50.0 -> idx 50
+        assertEquals(0.0, quantile(s, 0.0))
+        assertEquals(99.0, quantile(s, 1.0))
+        // 0.44*99+0.5=44.06 -> idx44=44 passed above; 0.94*99+0.5=93.56 -> int()=93
+        assertEquals(93.0, quantile(s, 0.94))
+        // 0.51*99+0.5 = 50.99 -> int() truncates to 50
+        assertEquals(50.0, quantile(s, 0.51))
+    }
+
+    @Test
+    fun ringBufferDropsNonMonotonicAndEvicts() {
+        val rb = RingBuffer()
+        assertTrue(rb.add(Sample(0.0, 0.0, 0.0, 9.8)))
+        assertFalse(rb.add(Sample(0.0, 0.0, 0.0, 9.8)))       // dup
+        assertFalse(rb.add(Sample(-1.0, 0.0, 0.0, 9.8)))      // older
+        assertEquals(2, rb.droppedNonMonotonic)
+        rb.add(Sample(8000.0, 0.0, 0.0, 9.8))                  // evicts t=0 (horizon 7000)
+        assertEquals(1, rb.size)
+        assertEquals(8000.0, rb.firstT)
+    }
+
+    @Test
+    fun resamplerRampExactness() {
+        // Linear ramp sampled at 50 Hz must reproduce exactly on the 10 ms grid.
+        val rs = Resampler()
+        var t = 0.0
+        repeat(101) { rs.add(Sample(t, t * 2.0, 1.0, 0.0)); t += 20.0 } // 0..2000ms
+        // grid points at 10, 20, ..., 2000
+        assertEquals(200, rs.size)
+        for (i in 0 until rs.size) {
+            val g = rs.t(i)
+            assertEquals(10.0 * (i + 1), g, 1e-9)
+            assertEquals(g * 2.0, rs.x(i), 1e-9)      // x = 2 ms/s ramp
+            assertEquals(1.0, rs.y(i), 1e-9)
+        }
+    }
+
+    @Test
+    fun resamplerGridOffOrigin() {
+        // Raw samples not aligned to the grid: first grid point is next
+        // multiple of 10 after the first raw sample.
+        val rs = Resampler()
+        rs.add(Sample(3.0, 0.0, 0.0, 0.0))
+        rs.add(Sample(23.0, 10.0, 0.0, 0.0))
+        assertEquals(2, rs.size)                      // 10, 20
+        assertEquals(3.5, rs.x(0), 1e-9)              // (10-3)/20*10=3.5 between (3,0)-(23,10)
+        assertEquals(8.5, rs.x(1), 1e-9)
+    }
+
+    @Test
+    fun featuresRestVector() {
+        // A perfectly still phone at (0,0,9.81): RMS/max ~9.81, meanZ=9.81,
+        // jerks ~0, planar deviation ~0, arc = 0.
+        val rs = Resampler()
+        var t = 0.0
+        repeat(2001) { rs.add(Sample(t, 0.0, 0.0, 9.81)); t += 1.0 } // 1000 Hz for grid density
+        val f = Features.extract(rs, 0, rs.size)
+        assertEquals(9.81, f["max"]!!, 1e-9)
+        assertEquals(9.81, f["RMS"]!!, 1e-9)
+        assertEquals(9.81, f["meanZ"]!!, 1e-9)
+        assertEquals(0.0, f["meanJerk"]!!, 1e-9)
+        assertEquals(0.0, f["maxJerk"]!!, 1e-9)
+        assertEquals(0.0, f["Q94"]!!, 1e-9)
+        assertEquals(0.0, f["arc"]!!, 1e-9)
+        // rangeNorm: span=0 < floor -> 0.0
+        assertEquals(0.0, f["rangeNorm"]!!, 1e-9)
+    }
+
+    @Test
+    fun featuresWalkLikeSignal() {
+        // Constant-magnitude rotation: mags constant, so jerk 0 and |Δ‖a‖| 0;
+        // planar deviation large; sanity-only (no reference values exist).
+        val rs = Resampler()
+        var t = 0.0
+        val w = 2.0 * Math.PI * 3.7 // non-integer stride multiple, radius 9.81
+        repeat(2001) {
+            val x = 9.81 * kotlin.math.cos(w * t / 1000.0)
+            val z = 9.81 * kotlin.math.sin(w * t / 1000.0)
+            rs.add(Sample(t, x, 0.0, z)); t += 1.0
+        }
+        val f = Features.extract(rs, 0, rs.size)
+        assertEquals(9.81, f["max"]!!, 1e-6)
+        assertEquals(9.81, f["RMS"]!!, 1e-6)
+        assertTrue(f["PCA2var"]!! > 10.0, "planar variance on a circle should be large")
+        assertTrue(f["Q94"]!! > 5.0)
+        assertTrue(f["arc"]!! > 30.0, "3.7Hz circle: 200ms stride spans 264deg of arc")
+        assertEquals(0.0, f["meanJerk"]!!, 1e-9)
+        assertEquals(0.0, f["rangeNorm"]!!, 1e-9)
+    }
+
+    @Test
+    fun featuresJerkAndDiffs() {
+        // Step 9.8->19.8 at raw t=1000, raw at 50 Hz (0..2000 ms).
+        // The 10 ms grid transits over two points: 9.8 -> 14.8 -> 19.8.
+        // maxJerk = 5/10 = 0.5; meanJerk = (5+5)/199 ~= 0.0503.
+        val rs = Resampler()
+        var t = 0.0
+        repeat(101) {
+            rs.add(Sample(t, 0.0, 0.0, if (t < 1000.0) 9.8 else 19.8))
+            t += 20.0
+        }
+        val f = Features.extract(rs, 0, rs.size)
+        assertEquals(200, rs.size)
+        assertTrue(abs(f["meanJerk"]!! - 0.0503) < 0.001, "meanJerk=${f["meanJerk"]}")
+        assertEquals(0.5, f["maxJerk"]!!, 1e-9)
+        assertEquals(19.8, f["max"]!!, 1e-9)
+        // rangeNorm = sum|dMag| / axis span = 10/10 = 1
+        assertEquals(1.0, f["rangeNorm"]!!, 1e-9)
+    }
+}
