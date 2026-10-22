@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = pad })
         }
         setContentView(root)
+        applySystemBarsInsets()
         warnView.setTextColor(0xFFFF8800.toInt())
 
         lockButton.setOnClickListener {

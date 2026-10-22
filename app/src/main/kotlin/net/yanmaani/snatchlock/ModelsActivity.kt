@@ -43,6 +43,7 @@ class ModelsActivity : AppCompatActivity() {
             addView(resetDefault)
         }
         setContentView(root)
+        applySystemBarsInsets()
     }
 
     override fun onStart() {

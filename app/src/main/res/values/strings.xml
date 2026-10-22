@@ -34,6 +34,12 @@
     <string name="settings_admin">Device admin</string>
     <string name="settings_battery">Battery optimization</string>
     <string name="settings_alarms">Exact alarms</string>
+    <string name="admin_enable_hint">Android no longer allows apps to open the admin dialog. Please enable SnatchLock in: Settings → Security &amp; privacy → More security settings → Device admin apps.</string>
+    <string name="chip_granted">granted</string>
+    <string name="perms_all_granted">All set.</string>
+    <string name="perms_missing_some">Tap a button to grant it. Granted rows are marked below.</string>
+    <string name="records_state_on">On</string>
+    <string name="records_state_off">Off</string>
     <string name="settings_section_detection">Detection</string>
     <string name="settings_models">Models</string>
     <string name="settings_about">About</string>
