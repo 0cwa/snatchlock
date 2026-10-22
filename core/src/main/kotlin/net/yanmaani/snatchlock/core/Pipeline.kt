@@ -140,7 +140,7 @@ class Pipeline(
         }
 
         val preFrom = res.firstIndexAtOrAfter(t - PipelineConfig.PRE_START_MS)
-        val preEndIdx = res.firstIndexAtOrAfter(t) // sample at/after t_peak included
+        val preEndIdx = res.firstIndexAtOrAfter(t - PipelineConfig.PRE_END_MS) // pre ends at t-1015
         val postFrom = res.firstIndexAtOrAfter(t - PipelineConfig.POST_START_MS)
         val postTo = res.firstIndexAtOrAfter(t + PipelineConfig.POST_END_MS + 1e-9)
         val preN = (preEndIdx + 1).coerceAtMost(res.size) - preFrom

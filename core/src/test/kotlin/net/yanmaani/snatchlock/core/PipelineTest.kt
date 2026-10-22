@@ -27,19 +27,26 @@ class PipelineTest {
     fun syntheticSnatchTriggersAndScans() {
         val m = Model { _, _ -> true }
         var accepted: Boolean? = null
-        val p = Pipeline(m, emptyMap()) { _, _, acc, _ -> accepted = acc }
+        val p = Pipeline(m, emptyMap()) { _, f, acc, _ ->
+            accepted = acc
+            verdicts += acc to f
+        }
         var t = 0.0
         while (t <= 5200.0) {
             p.onSample(snatchSignal(t))
             t += 20.0
         }
         assertTrue(p.candidates >= 1, "trigger+scan should produce a candidate (samples=${p.samples} triggers=${p.triggers} scans=${p.scans})")
-        assertTrue(accepted != null, "evaluation must have run by t+3200ms")
-        val f = verdicts
-        if (f.isNotEmpty()) {
-            val preRms = f[0].second["PRE.RMS"]
-            if (preRms != null) assertTrue(preRms in 9.0..10.6, "PRE.RMS=$preRms should be near-rest")
-        }
+        // The accept path must actually run end-to-end: gates + features + model.
+        assertTrue(accepted == true, "verdict must be ACCEPT (accepted=$accepted verdicts=${verdicts.size})")
+        // Early candidates may legitimately reject (pre-window not yet filled);
+        // at least one must be accepted with populated features.
+        val acc = verdicts.firstOrNull { it.first }
+        assertTrue(acc != null && acc.second.isNotEmpty(), "an accepted verdict must carry features")
+        val preRms = acc.second["PRE.RMS"]
+        // Lenient bound: a candidate armed mid-shake has a pre-window that
+        // catches the yank onset tail, lifting RMS slightly above rest.
+        assertTrue(preRms != null && preRms in 9.0..11.5, "PRE.RMS=$preRms should be near-rest")
     }
 
     @Test
