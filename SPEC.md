@@ -1,11 +1,11 @@
 # SnatchLock — Implementation Specification v1.0
 
-Complete clean-room specification for an Android app that detects "snatch" motion
-(theft of an in-use phone) and immediately locks the device. This document is
-self-contained: an implementation needs ONLY this document. The device-admin
-boilerplate and lock invocation flow referenced below are described here in
-full and written fresh per the official Android device-admin documentation;
-nothing is copied from another codebase.
+A specification for an Android app that detects "snatch" motion (theft of an
+in-use phone) and immediately locks the device. This document is self-contained:
+an implementation needs ONLY this document. The device-admin boilerplate and
+lock invocation flow referenced below are described here in full and written
+fresh per the official Android device-admin documentation; nothing is copied
+from another codebase.
 
 ## 0. Provenance legend
 
@@ -74,7 +74,6 @@ Manifest components (all others default):
   <receiver android:name=".receivers.BootReceiver" android:exported="true">
     <intent-filter>
       <action android:name="android.intent.action.BOOT_COMPLETED"/>
-      <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
     </intent-filter>
   </receiver>
 
@@ -162,6 +161,11 @@ onStartCommand(intent, flags, startId): Int {
 
 `armSensor()` no-ops if device admin inactive. `armSensor()` MUST re-register
 the sensor listener each time (do not keep it registered across screen-off).
+"Armed" throughout = the service is running, admin is active, and the sensor
+listener is registered — i.e. the device is unlocked or has just been
+unlocked. Screen-on alone does not guarantee the CPU keeps running an active
+listener between events [CR assumption — see §8's wakelock note]; if a
+device proves otherwise, that's what the optional partial wakelock is for.
 
 Note: the service itself never restarts on `USER_PRESENT` (background FGS-start
 from that receiver is prohibited on 12+). Persistence is handled entirely by
@@ -206,8 +210,15 @@ down until next boot or manual launch (Android guarantees this; do not fight it)
       /*samplingPeriodUs=*/20_000,      // 50 Hz nominal [CR; reference used a server-tuned value]
       /*maxReportLatencyUs=*/1_000_000) // 1 s batching [CR]
   ```
-  4-arg `registerListener` (hardware FIFO batching). Events arrive with original
-  hardware timestamps; batching latency only affects delivery, not ordering.
+  4-arg `registerListener` (hardware FIFO batching). Events arrive with
+  original hardware timestamps; batching latency only affects delivery, not
+  ordering. Downstream timing is built to tolerate the ~1 s latency:
+  the scan trigger itself is evaluated per delivered event (a batch
+  containing a >3 g sample triggers as soon as it is DELIVERED, whose
+  timestamp is the sample's own ts); the phase-B scan waits until the
+  delivered buffer covers `t + 1000 ms`; stage 2's readiness check (§7.2,
+  §7.6) runs per event on the detector thread; and the verdict reschedules
+  by one event interval if the POST tail is missing.
 - `onSensorChanged(event)`: use `event.timestamp` (ns, `SystemClock.elapsedRealtimeNanos` epoch).
 - Convert: `t_ms = event.timestamp / 1_000_000`. **Monotonicity guard** [REF:
   the reference logs out-of-order timestamps and counts them; it does NOT
@@ -217,38 +228,90 @@ down until next boot or manual launch (Android guarantees this; do not fight it)
   simpler and safe, matches the reference's observed tolerance]. Counter
   exposed in the notification's debug line.
 - Per event append `(t_ms, x, y, z)` to a ring buffer
-  (`ArrayDeque<Sample>`, capacity 480 ≈ 4 s at ~120 Hz worst case; evict head
-  while `head.t < now - 4000`). [CR; reference retains a longer sliding
-  window, needs ≥ 3015 ms reach-back per §7.2]
+  (`ArrayDeque<Sample>`; evict head while `head.t < now − 7000` [CR: the
+  7 s horizon is REQUIRED, not tunable-down — the PRE window starts at
+  `t_peak − 3015` and evaluation happens ≈ `t_peak + 3000`, so the buffer
+  must still hold the sample at `t_peak − 3015` at evaluation time; that is
+  6015 ms of reach-back at minimum, plus margin for late evaluations. A
+  4 s horizon would evict PRE baseline; even 6 s misses by ~15 ms. Size the
+  deque capacity from the §6 rate: at 50 Hz the horizon never holds more
+  than ~350 samples, but size ~400 to absorb FIFO-burst catch-up]).
+  [REF note: the reference organizes its sliding window as three interleaved
+  ring-buffer slots rather than one deque, because at scan time several
+  windows may still be alive for different pending candidates. One deque
+  plus per-candidate index arithmetic over the same samples is equivalent
+  for this app — a candidate only consumes its own [t−3015, t+1985] range
+  and never mutates the buffer.]
 - Maintain running `lastMag = sqrt(x²+y²+z²)` for stage 1.
-- On `disarmSensor`: unregister, **clear the ring buffer** (stale pre-window is
+- On `disarmSensor`: unregister, and **clear the ring buffer** UNLESS a
+  verdict evaluation is still pending (§7.6 race note) — in that case skip
+  the clear and let the pending evaluation finish; the buffer is cleared on
+  the next `armSensor()` instead [CR]. Stale pre-window data is
   worse than missing pre-window; the §7.2 gates would discard short history
-  anyway, but clearing bounds memory and avoids cross-unlock contamination)
-  [CR].
+  anyway, but clearing bounds memory and avoids cross-unlock contamination.
 
 No gyroscope, no gravity sensor, no fusion. [RE]
 
 ### 7. Detection pipeline (exact algorithm)
 
-Run entirely on a single background `HandlerThread` ("detector") created in
-`onCreate`; stage-1 work runs inline per event (it is O(1)); stages 2–4 are
-posted to the handler thread.
+Run on a single background `HandlerThread` ("detector") created in
+`onCreate`. Per-event work (ingestion, phase-A trigger, resampler extension)
+runs inline on the sensor callback; each phase-B scan and all §7.2–§7.4
+work is posted to the handler thread (one scan slot at a time).
 
-#### 7.1 Stage 1 — candidate peak (per-sample)
+#### 7.1 Stage 1 — trigger and derivative scan (per-sample)
 
-`mag = sqrt(x²+y²+z²)`. Candidate iff `mag > PEAK_THRESHOLD`.
+Stage 1 tracks `mag = sqrt(x²+y²+z²)` per event, against
 
 ```
-PEAK_THRESHOLD = 29.4 m/s²   (≈3 g)  [CR; reference: server flag, value not observed]
-DEDUPE_MS      = 1000                [CR; reference: the pipeline only begins a new
-                                       peak scan once ≥ 1000 ms elapsed since the
-                                       previous candidate's timestamp — same effect]
+PEAK_THRESHOLD = 29.4 m/s² (≈3 g)  [CR; reference used a server-tuned threshold]
 ```
 
-For each candidate at `t`, scan raw buffer samples within ±20 samples of
-`t` (sample count, not ms — the reference scales this by the configured
-sampling rate) and over consecutive pairs compute derivatives of magnitude
-(magnitude in m/s², time in ms):
+Stage 1 is a **two-phase detector** [REF, re-verified against the reference
+source during this revision]:
+
+1. **Phase A — trigger arm (per event).** If `mag > PEAK_THRESHOLD` and the
+   trigger cooldown has elapsed, record the event's timestamp as a pending
+   trigger `t` and nothing more. (The reference's trigger predicate also
+   already applies the 1000 ms cooldown here — see below.)
+2. **Phase B — derivative scan (deferred).** On the FIRST subsequent event
+   with timestamp `t'` satisfying `t' − t ≥ SCAN_WAIT_MS`, run the derivative
+   scan below against the armed trigger timestamp `t` (`t_peak = t`). If the
+   single work slot is busy with an unfinished scan, or a trigger cooldown is
+   active (see below), the scan is skipped (later events retry naturally).
+   [REF — the SCAN_WAIT_MS comparison and the threshold update are in the
+   same guard; the derivative scan only ever runs with ≥ 1000 ms of
+   post-trigger data already buffered.]
+
+```
+SCAN_WAIT_MS = 1000    [CR; reference behavior — see the REF note below]
+TRIGGER_COOLDOWN_MS = 1000  [CR; reference value — see the REF note below]
+```
+
+[REF on the two 1000 ms values: in the reference, one and the same value is
+used for the phase-B wait (an event must arrive ≥ 1000 ms after the trigger
+before its scan runs) and for the trigger cooldown (a phase-A trigger is
+armed only if it lies more than 1000 ms after the previous window's trigger
+ts). This spec names them separately — `SCAN_WAIT_MS` and
+`TRIGGER_COOLDOWN_MS` — so an implementation can split them later if
+desired; the defaults match the reference exactly.]
+
+Trigger cooldown [REF predicate, [CR] threshold]: a phase-A trigger timestamp
+is armed only if it lies MORE than `TRIGGER_COOLDOWN_MS` after the previous
+window's trigger ts. (So with the default 1000 ms: by the time one scan
+finishes, any phase-A window armed concurrently is already eligible — its
+trigger ts is by then > 1000 ms old. Consecutive genuine snatches remain
+separately analyzable — a second yank at t+1200 ms arms its own window
+during the first scan and gets scanned right after the first scan
+completes.) Windows whose scan fails arm nothing and never enter the
+cooldown chain. Larger values only slow re-arm.
+
+For each window whose phase-A trigger ts is `t`, scan RAW BUFFER SAMPLES in the
+time range `[t − 20 ms, t + 1000 ms]` [REF; the reference expresses the two
+bounds as SAMPLE counts computed from the configured rate: `rate × 20 /
+1000` samples before `t` and `rate × 1000 / 1000` samples after `t` — at
+50 Hz: 1 sample before, 50 after]. The derivatives are over raw-sample
+pairs (magnitude in m/s², time in ms):
 
 - `firstDeriv_i = (m_{i+1} − m_i) / (t_{i+1} − t_i)`      (units: (m/s²)/ms)
 - `secondDeriv_i = (first_{i+1} − first_i) / (t_{i+1} − t_i)` (units: (m/s²)/ms²)
@@ -262,53 +325,87 @@ max(secondDeriv) ≥  0.10   (m/s²)/ms²
 ```
 
 Plausibility: a yank taking the magnitude from ~10 to ~60 m/s² within 15 ms
-has a slope of ≈3 (m/s²)/ms ≫ 0.75; a quiet candidate never gets there.
-False-positive candidates are cheap at this stage — they are filtered by the
+has a slope of ≈3 (m/s²)/ms ≫ 0.75; a quiet trigger never gets there.
+False-positive windows are cheap at this stage — they are filtered by the
 §7.4/§7.5 model — which is why the gate is disjunctive.
 
-Pass → candidate with attributes `(t_peak, peakMag, maxFirstDeriv,
-minSecondDeriv, maxSecondDeriv)`. Fail → discard.
-If the `+20 samples` data isn't in the buffer yet, post stage 1 completion to
-the handler with a 25 ms delay.
+Pass → candidate with attributes `(t_peak = t, peakMag = mag at the peak
+sample, maxFirstDeriv, minSecondDeriv, maxSecondDeriv)`. Fail → discard
+(release the slot; the cooldown predicate applies to the next window as
+usual). [REF: the reference also marks a diagnostic counter when the
+peak-sample timestamp is NaN — treat as fail.]
 
-#### 7.2 Stage 2 — windows, resampling, gates
+The phase-B wait (`t' − t ≥ 1000 ms`) plus a check that the raw sample at
+`t + 1000 ms` already exists in the buffer remove the need for retry loops:
+by the time the wait elapses, the +1000 ms sample is normally present even
+under the §6 batching latency; if it is not (rare device pathologies),
+retry the readiness check on the handler thread with `postDelayed` until it
+is [CR].
 
-Windows [RE]:
+#### 7.2 Stage 2 — resampling, windows, gates
+
+Windows [RE — verified directly against the reference's feature-extraction
+calls; the PRE window is the long quiet baseline, POST the response window]:
 
 ```
-PRE : [t_peak − 1015, t_peak − 15]  ms
-POST: [t_peak − 15,   t_peak + 1985] ms
-EVALUATION SCHEDULED AT: t_peak + 2000 ms  [REF — 2000 ms window length; the
-                         reference derives it from server flags, with the
-                         same 2000 ms default]
+PRE : [t_peak − 3015, t_peak − 1015]  ms   (2 s quiet baseline, ends 1.015 s
+                                           before the trigger)
+POST: [t_peak − 15,   t_peak + 1985]  ms
 ```
 
-Resample both windows to exactly **100 Hz** (10 ms grid) by linear interpolation
-per axis [REF — the reference's feature extractor runs the whole window at a
-single time-grid but computes different features on different grids: window
-features over a native ~100 Hz 10 ms grid, and the `arc` angle feature over
-a further 20:1-downsampled pass with a 360-row intermediate buffer]. For each
-grid time `g` between adjacent raw samples `(t0,v0),(t1,v1)` per axis:
-`v = (v0·(t1−g) + v1·(g−t0)) / (t1−t0)` [REF].
+Resampling [REF]: a single grid, 100 Hz (10 ms), maintained as a resampled
+COPY of the whole raw buffer. After appending a raw sample to the raw buffer,
+extend the resampled copy: resample each new raw interval (10 ms grid
+between the previous and new sample's timestamps) by linear interpolation per
+axis. For each grid time `t` between adjacent raw samples
+`(t0,v0),(t1,v1)` per axis:
+`v = (v0·(t1−t) + v1·(t−t0)) / (t1−t0)`.
+All of max/RMS/rangeNorm/meanY/meanZ/meanJerk/maxJerk/PCA2var/Q44/Q75/Q94
+and the qRatios are computed on this ~100 Hz grid; the `arc` feature alone is
+computed in a second pass over a further 20:1-downsampled copy
+(a 360-row intermediate buffer, reference constant).
+Implementation option [CR]: equivalent behavior can be achieved WITHOUT
+maintaining a copy — resampling lazily just-in-time out of the raw buffer at
+evaluation time, as long as the grid definition and interpolation formula are
+identical to the above.
 
-Gates before feature extraction [RE]:
+Gates before feature extraction [REF — indices taken against the RESAMPLED
+100 Hz buffer]:
 
-- The raw-sample count BEFORE the peak index must be ≥ 100, and the raw-sample
-  count AFTER the peak must also be ≥ 100 (the POST window will contain ~198
-  normally). If either fails → discard candidate. (Consequence: for ~1.03 s
-  after `armSensor()`, candidates are discarded — accepted behavior.)
-- Either window > 220 samples → discard (malformed stream).
-- Buffer must reach back to `t_peak − 3015`; earlier start is an error
-  ("not enough history"). The §6 ring buffer (4 s) covers this with margin.
+- The resampled-sample count from the window start `t_peak − 3015` up to
+  (and including) the sample at/after `t_peak` must be ≥ 100, and the count
+  from `t_peak` to the window end `t_peak + 1985` must also be ≥ 100
+  (with PRE = 2 000 ms and POST = 2 000 ms, both are ≈ 198–200 normally).
+  If either fails → discard candidate. (Warm-up consequence [CR]: a snatch
+  within ~1 s of `armSensor()` is discarded — accepted behavior.)
+- Either window > 220 resampled samples → discard (malformed stream).
+- The raw buffer must contain a sample at or before `t_peak − 3015` (i.e. the
+  raw buffer's first sample ts must not be GREATER than `t_peak − 3015`);
+  otherwise there is no baseline data for the PRE window [REF error path:
+  the reference discriminates "buffer empty" separately from "buffer starts
+  too late"] — with the §6 buffer sizing this is just the PRE-window
+  requirement again, not an extra rule.
 
 Rate-regularity gate [CR — design layer; the CV statistic itself is [REF]:
 the reference computes `CV = stdev(Δt)/mean(Δt)` (sample stdev) over window
 timestamps and records it as a diagnostic, but a candidate-discard gate at a
 specific threshold is not implemented there]: from raw timestamps in
-`[t_peak−1015, t_peak+1985]`, intervals `Δt_i`; if `CV > 0.35` → discard
-candidate. Protects against sensor-FIFO stalls fabricating fake
-stillness/motion. Threshold is a tuning default; 0.35 chosen as roughly the
-CV observed at a steady 50 Hz with normal FIFO jitter.
+`[t_peak−3015, t_peak+1985]` (both feature windows), intervals `Δt_i`; if
+`CV > 0.35` → discard candidate. Protects against sensor-FIFO stalls
+fabricating fake stillness/motion. Threshold is a tuning default; 0.35 chosen
+as roughly the CV observed at a steady 50 Hz with normal FIFO jitter.
+
+Evaluation scheduling [REF]: when the §7.1 scan yields a candidate AND all
+the §7.2 gates above pass, the reference schedules its intervention decision
+via a delayed task on the handler thread at `EVAL_DELAY_MS` after the scan
+(reference value 2000 ms, server-tunable), i.e. ≈ `t_peak + 3000 ms` overall;
+independently, any later sensor event also re-checks readiness, so a slightly
+late delayed task never delays the verdict by more than one event interval.
+This app [CR]: schedule the §7.4/§7.5 evaluation at `t_peak + 3000 ms`
+(Handler.postDelayed on the detector thread, at stage-1 acceptance time).
+When the evaluation fires, re-check the §7.2 gates; if the POST window's tail
+is not yet covered (batching lag), reschedule by one event interval (≤ 20 ms
+at the §6 rate) until it is — see §7.6.
 
 
 #### 7.3 Stage 3 — feature vector
@@ -323,13 +420,18 @@ name      definition
 max       max over window of ‖a_i‖
 RMS       sqrt( mean( ‖a_i‖² ) )
 rangeNorm sum |Δ‖a‖| / (maxAxis − minAxis)   // maxAxis/minAxis = extrema
-          of ALL axis components (x,y,z) across the window
+          of ALL axis components (x,y,z) across the window; denominator
+          floor of 1e-6 m/s² [CR: prevents ÷0 on a perfectly still window —
+          if the extrema span is below the floor, set rangeNorm = 0]
 meanY     mean of a_i.y (rest-state gravity component on Y)
 meanZ     mean of a_i.z (rest-state gravity component on Z)
 meanJerk  mean over i≥1 of | ‖a_i‖ − ‖a_{i−1}‖ |     (m/s²)
-maxJerk   max( | ‖a_i‖ − ‖a_{i−1}‖ | ) / 10          (m/s²)
-PCA2var   variance of squared projection onto 2nd principal axis (§7.4)
-Q44       quantile(0.44) of per-sample planar deviation (§7.4)
+maxJerk   max( | ‖a_i‖ − ‖a_{i−1}‖ | ) / 10          (m/s²; the /10 scaling
+          is [REF] — it puts maxJerk and meanJerk on comparable magnitude
+          scales for the model's bound ranges)
+PCA2var   variance of squared projection onto 2nd principal axis
+          (recipe: "PCA / planar deviation recipe" below)
+Q44       quantile(0.44) of per-sample planar deviation (same recipe)
 Q75       quantile(0.75) of same
 Q94       quantile(0.94) of same
 qRatio94  Q94 / Q44
@@ -388,13 +490,13 @@ Implementation-internal feature indexing is free — any consistent order works
 as long as both models consume the same vector. The spec-level contract is
 the NAMES, not positions.
 
-#### 7.4 Stage 4 — hard-coded classifier, model ID 20240820 [REF]
+#### 7.4 Stage 4 — box classifier, model ID 20240820 [REF]
 
-(The reference shipped three model IDs concurrently — 20240122, 20240820,
-20250206 — where 20250206 selects a separate tree-based class; this spec
-describes only the two models described here. Implementations should report
-the model ID in use, e.g. in the debug notification, by returning this
-number from the model interface.)
+(The reference shipped two model IDs concurrently — 20240820 and 20250206 —
+where 20250206 selects a separate tree-based class; this spec fully describes
+only the model described here.
+
+Implementations should refer to this model as `google-20240820` or "Box (Google Play)".
 
 Verdict = SNATCH iff ALL of the following hold (closed intervals). Named
 features are the PRE/POST window features from §7.3 plus the peak-derived
@@ -438,11 +540,12 @@ DIFF  ΔRMS       ∈ [6, 350]
 (Additionally: the four peak-derived scalars from §7.1 — peak magnitude
 bucket (§7.3) and the three peak derivatives — are consumed by the optional
 tree model of §7.5 only; this classifier does not use them. Implement both;
-ship with the hard-coded model as default and the tree behind a debug
-setting.)
+ship with THIS model as the default and the tree behind a debug setting
+— rationale at the end of §7.5.)
 
-Interpretation: PRE ≈ phone carried in hand, quiet (~1 g RMS); POST ≈ 2 s of
-sustained violent locomotion-like motion. This structure is what rejects drops
+Interpretation: PRE ≈ 2 s of quiet in-hand stillness before the yank;
+POST ≈ 2 s of sustained violent locomotion-like motion. This structure is
+what rejects drops
 (single impulse, no sustained post-RMS) and normal walking-with-phone.
 
 #### 7.5 Tree model (model ID 20250206)
@@ -453,35 +556,57 @@ the four peak-derived scalars). The complete tree is given in
 list of acceptance rules. That file is self-contained: it defines its
 comparison convention and all features by name in its header.
 
+Implementations should refer to this model as `google-20250206` or "Tree (Google Play)".
+
 Implementation contract:
 - Semantics: default verdict is REJECT; ACCEPT iff any listed rule's
   constraints all hold; "more than" is exclusive, "at least"/"at most" are
   inclusive; a feature not named in a rule is unconstrained; values are
-  never NaN for a valid candidate, so no NaN rules are needed. Features are
+  never NaN for a valid candidate [REF: §7.2's gates exclude malformed
+  windows, and the §7.3 feature rules carry a rangeNorm denominator floor,
+  so no NaN-specific rules are needed]. Features are
   referred to by their §7.3 names. Name correspondences used in the tree file:
   "off-axis variance" = `PCA2var`; "planar deviation Q44/Q75/Q94" =
   `Q44`/`Q75`/`Q94`; "Q94/Q44 ratio" = `qRatio94`; "Q75/Q44 ratio" =
   `qRatio75`; "arc change" = `arc`.
-- Two defensive re-tests present in the reference are unreachable (no input
-  can satisfy a criterion already decided strictly earlier on the same
-  path) and have been pruned; behavior is identical.
 
-Which model is tunable: the tree (§7.5) or the simple classifier (§7.4). The
-tree is the better default, since it's more advanced, but the simple classifier
-is easier to follow, and offers empirical tuning knobs that matter on real
-devices — `PEAK_THRESHOLD` (§7.1) and the CV gate (§7.2) feed both models equally.
+Default model for this app [CR]: the tree (§7.4). It is the more recent model
+and is assumed to have a higher quality. However, the simpler models are easier
+to audit, and more straightforward to tune to make more or less sensitive.
+Users should also be able to configure their own models.
+
+The model should be specified in such a way that the calculation of scalars
+which are derivable from the input feature vector is done in the configurable
+part of the model, i.e. the app should not hardcode stuff like the Q94/Q44
+ratio, but rather the model should specify that this division is made in some
+kind of specification (Lua?)
 
 #### 7.6 Verdict handling
 
-- Schedule evaluation at `t_peak + 2000 ms` (Handler.postDelayed on detector
-  thread) at stage-1 acceptance time. Store candidate + ring-buffer snapshot
-  range; evaluate from the live buffer (do not copy).
-- On evaluation: run §7.2 gates → §7.3 → §7.4.
+- Schedule evaluation at `t_peak + 3000 ms` (Handler.postDelayed on detector
+  thread) at stage-1 acceptance time; store the candidate and the ring-buffer
+  start/end ts the evaluation needs (`t_peak − 3015 … t_peak + 1985`).
+- On evaluation: run §7.2 gates → §7.3 → §7.4 against the LIVE buffer (no
+  copy is needed — the §6 eviction horizon, 7 s, guarantees every sample the
+  windows need is still present, and eviction is time-based so nothing the
+  evaluation needs is dropped in between). If the POST window's tail is not
+  yet in the buffer (batching lag), reschedule evaluation by one event
+  interval (≤ 20 ms at the §6 rate) and retry — do not discard the candidate.
 - Race note: if `SCREEN_OFF` fired before evaluation, still evaluate and
-  still lock on positive verdict [reference behavior; harmless and useful — if screen
-  off with no trust agents it is a no-op]. If `USER_PRESENT` is no longer true
-  at evaluation time (user re-locked), still evaluate — on a positive verdict
-  `lockNow()` is a no-op anyway.
+  still lock on a positive verdict [REF behavior; harmless — with the screen
+  off and no trust agents `lockNow()` is a no-op]. Evaluate from the live
+  buffer regardless of screen state — which is why §6's buffer clearing on
+  `SCREEN_OFF` **must not destroy the body of a pending evaluation**: the
+  clear happens in the SCREEN_OFF receiver synchronously, while the pending
+  evaluation can fire up to ~3 s later. Therefore, when a candidate is
+  pending, `disarmSensor` defers the buffer clear by scheduling it
+  (postDelayed on the detector thread) after the pending evaluation deadline
+  (`t_peak + 3000 ms`, plus the reschedule margin), or simply skips the clear
+  until the next `armSensor` re-registration [CR — pick one; the spec's
+  default is: skip the clear while any evaluation is pending, clear on next
+  arm]. If `USER_PRESENT` is no longer true at evaluation time (user
+  re-locked), still evaluate — on a positive verdict `lockNow()` is a no-op
+  anyway.
 - Positive verdict → `Intervention` (§8). Negative → increment counters, done.
 - Do not cancel `postDelayed` on screen-off.
 
