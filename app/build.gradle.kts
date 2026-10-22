@@ -41,7 +41,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("org.luaj:luaj-jse:3.0.1")
 }
 
 // Built-in Lua models live at the repo root; copy them into assets at build
