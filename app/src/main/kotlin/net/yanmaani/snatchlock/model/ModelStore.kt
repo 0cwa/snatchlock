@@ -13,9 +13,9 @@ class ModelStore(private val context: Context) {
 
     companion object {
         const val DEFAULT_SLUG = "google-20250206"
-        private val BUILTIN_FILES = mapOf(
-            "google_20250206.lua" to "google-20250206",
-            "google_20240820.lua" to "google-20240820",
+        private val BUILTIN_ASSETS = mapOf(
+            "google-20250206" to "google_20250206.lua",
+            "google-20240820" to "google_20240820.lua",
         )
         private const val PREFS = "models"
         private const val KEY_SELECTED = "selected"
@@ -32,8 +32,8 @@ class ModelStore(private val context: Context) {
 
     fun ensureBuiltins() {
         if (prefs.getBoolean(KEY_BUILTINS_COPIED, false)) return
-        for (asset in BUILTIN_FILES.keys) {
-            val out = File(dir, asset)
+        for ((slug, asset) in BUILTIN_ASSETS) {
+            val out = fileFor(slug)
             if (!out.exists()) {
                 context.assets.open(asset).use { i ->
                     out.outputStream().use { o -> i.copyTo(o) }
@@ -87,7 +87,7 @@ class ModelStore(private val context: Context) {
     }
 
     fun delete(slug: String) {
-        if (slug in BUILTIN_FILES.values) return // built-ins undeletable
+        if (slug in BUILTIN_ASSETS.keys) return // built-ins undeletable
         fileFor(slug).delete()
         prefs.edit().apply {
             for (k in prefs.all.keys.filter { it.startsWith("$KEY_PARAM_PREFIX$slug.") }) remove(k)
@@ -123,8 +123,11 @@ class ModelStore(private val context: Context) {
         val slug = selectedSlug
         val f = fileFor(slug)
         if (!f.exists()) {
-            selectedSlug = DEFAULT_SLUG // fallback: custom model file vanished
-            return load()
+            if (slug != DEFAULT_SLUG) {
+                selectedSlug = DEFAULT_SLUG // custom model file vanished
+                return load()               // single retry; default must exist
+            }
+            throw InvalidModel("default model file missing") // broken install
         }
         val bytes = f.readBytes()
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
