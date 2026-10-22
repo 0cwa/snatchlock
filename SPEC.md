@@ -81,7 +81,7 @@ Manifest components (all others default):
             android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:exported="true">
     <meta-data android:name="android.app.device_admin"
-               android:resource="@xml/device_admins"/>
+               android:resource="@xml/device_admin"/>
   </receiver>
 </application>
 ```
@@ -122,7 +122,7 @@ the live service.
    `powerManager.isIgnoringBatteryOptimizations(packageName)`; if false, fire
    `Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:"+packageName))`.
    On GrapheneOS this dialog works normally. [CR] strongly recommended.
-4. **Alarms & reminders** (GrapheneOS settings): app should hold
+4. **Alarms & reminders**: app should hold
    `SCHEDULE_EXACT_ALARM`; verify with `alarmManager.canScheduleExactAlarms()`,
    direct user to `Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM` if denied.
    Needed only for the task-removal restart path (§5, layer 2). [CR]
@@ -191,7 +191,7 @@ Three independent layers; all must be implemented.
    }
    ```
    This is a legal FGS start path when the app holds `SCHEDULE_EXACT_ALARM`
-   (granted via §3.4 on GrapheneOS). If `canScheduleExactAlarms()` is false,
+   (granted via §3.4). If `canScheduleExactAlarms()` is false,
    fall back to `alarmManager.setAndAllowWhileIdle(...)` (inexact; restart may
    be deferred to the next maintenance window — acceptable degradation).
 3. Boot receiver (§4.2) — covers reboot and force-stop-until-reboot.
@@ -538,9 +538,9 @@ DIFF  ΔRMS       ∈ [6, 350]
 ```
 
 (Additionally: the four peak-derived scalars from §7.1 — peak magnitude
-bucket (§7.3) and the three peak derivatives — are consumed by the optional
+bucket (§7.3) and the three peak derivatives — are consumed by the 
 tree model of §7.5 only; this classifier does not use them. Implement both;
-ship with THIS model as the default and the tree behind a debug setting
+ship with that model as the default and this one behind a setting
 — rationale at the end of §7.5.)
 
 Interpretation: PRE ≈ 2 s of quiet in-hand stillness before the yank;
@@ -578,8 +578,7 @@ Users should also be able to configure their own models.
 The model should be specified in such a way that the calculation of scalars
 which are derivable from the input feature vector is done in the configurable
 part of the model, i.e. the app should not hardcode stuff like the Q94/Q44
-ratio, but rather the model should specify that this division is made in some
-kind of specification (Lua?)
+ratio, but rather the model should specify that this division is carried out.
 
 #### 7.6 Verdict handling
 
