@@ -21,7 +21,7 @@ class ModelsActivity : ToolbarPrefsActivity() {
 // Model management: radio selection (tap = select, long-press = delete,
 // built-ins undeletable), Add new below the list, selected model's
 // parameters in a subpage so the layout does not shift.
-class ModelsFragment : SnatchLockPrefsFragment() {
+class ModelsFragment : PreferenceFragmentCompat() {
 
     private val store by lazy { ModelStore(requireContext()) }
     private var lastImportError = ""

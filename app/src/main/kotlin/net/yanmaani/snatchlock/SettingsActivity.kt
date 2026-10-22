@@ -14,7 +14,7 @@ class SettingsActivity : ToolbarPrefsActivity() {
     override fun titleRes() = R.string.settings_title
 }
 
-class SettingsFragment : SnatchLockPrefsFragment() {
+class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.pref_settings, rootKey)

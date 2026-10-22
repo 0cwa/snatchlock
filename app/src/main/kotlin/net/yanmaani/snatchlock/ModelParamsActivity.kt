@@ -23,7 +23,7 @@ class ModelParamsActivity : ToolbarPrefsActivity() {
 
 // Per-model parameter editor, one row per parameter; values persist in the
 // model store.
-class ModelParamsFragment : SnatchLockPrefsFragment() {
+class ModelParamsFragment : PreferenceFragmentCompat() {
 
     companion object { const val EXTRA_SLUG = "slug" }
 

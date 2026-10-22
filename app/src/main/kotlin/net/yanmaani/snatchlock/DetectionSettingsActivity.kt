@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 
 class DetectionSettingsActivity : ToolbarPrefsActivity() {
@@ -16,7 +17,7 @@ class DetectionSettingsActivity : ToolbarPrefsActivity() {
 // Detection knobs that are not part of any model (v1.1 §D user-tunable):
 // raw-acceleration trigger gate and trigger cooldown. Changes poke the
 // running service to re-arm so they apply immediately.
-class DetectionSettingsFragment : SnatchLockPrefsFragment() {
+class DetectionSettingsFragment : PreferenceFragmentCompat() {
 
     companion object {
         const val KEY_TRIGGER_GATE = "trigger_gate"

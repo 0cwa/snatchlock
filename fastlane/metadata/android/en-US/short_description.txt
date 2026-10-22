@@ -1,0 +1,1 @@
+Locks the device when it is snatched.

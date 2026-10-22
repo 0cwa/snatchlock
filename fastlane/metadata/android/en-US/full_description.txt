@@ -1,0 +1,5 @@
+SnatchLock watches the accelerometer for the sudden, violent motion of a snatch theft. When it detects one, the device locks immediately - the thief gets a locked phone.
+
+- On-device detection with configurable models (Lua), tuned for snatch motion
+- Locks via device admin; no network access, no tracking
+- Optional local detection records for debugging (off by default)
