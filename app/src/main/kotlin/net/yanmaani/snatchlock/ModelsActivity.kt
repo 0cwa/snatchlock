@@ -17,6 +17,8 @@ class ModelsActivity : AppCompatActivity() {
     private lateinit var listLayout: LinearLayout
     private lateinit var resetDefault: Button
 
+    private var lastImportError = ""
+
     private val filePicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> import(uri) }
 
@@ -123,10 +125,11 @@ class ModelsActivity : AppCompatActivity() {
 
     private fun import(uri: android.net.Uri?) {
         if (uri == null) return
-        val slug = try { store.import(uri) } catch (e: Exception) { null }
+        val slug = try { store.import(uri) } catch (e: Exception) { lastImportError = e.message ?: ""; null }
         if (slug == null) {
             AlertDialog.Builder(this)
-                .setMessage(getString(R.string.model_import_invalid_title, ""))
+                .setMessage(getString(R.string.model_import_invalid_title,
+                    (lastImportError.ifEmpty { "unreadable or invalid Lua" })))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             return
