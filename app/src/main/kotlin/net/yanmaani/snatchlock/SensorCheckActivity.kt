@@ -73,6 +73,8 @@ class SensorCheckFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        LockService.debugCapture = true
+        LockService.debugClear()
         sensorManager = requireContext().getSystemService(Context.SENSOR_SERVICE) as SensorManager
         samples = 0; peak = 0.0
         val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -87,6 +89,7 @@ class SensorCheckFragment : Fragment() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(ticker)
+        LockService.debugCapture = false
         sensorManager.unregisterListener(listener)
     }
 }

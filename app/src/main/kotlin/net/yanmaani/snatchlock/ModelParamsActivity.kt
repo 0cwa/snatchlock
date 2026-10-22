@@ -61,6 +61,7 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
         screen.addPreference(Preference(ctx).apply {
             key = "params_reset"
             title = ctx.getString(R.string.model_params_reset)
+            isEnabled = store.isNonDefaultParams(m.slug)
             isPersistent = false
             setOnPreferenceClickListener {
                 AlertDialog.Builder(ctx)

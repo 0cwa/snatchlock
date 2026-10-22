@@ -195,7 +195,8 @@ class Pipeline(
             dbg("model error: ${e.javaClass.simpleName}: ${e.message}")
             false
         }
-        dbg("verdict: ${if (accept) "ACCEPT" else "reject"} peak=${fmt(c.peakMag)}")
+        dbg("verdict: ${if (accept) "ACCEPT" else "reject"} peak=${fmt(c.peakMag)} " +
+            f.entries.joinToString(" ") { "${it.key}=${fmt(it.value)}" })
         verdict(accept, c, f)
     }
 

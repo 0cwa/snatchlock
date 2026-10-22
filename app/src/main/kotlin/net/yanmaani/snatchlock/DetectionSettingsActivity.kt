@@ -60,6 +60,7 @@ class DetectionSettingsFragment : PreferenceFragmentCompat() {
         screen.addPreference(Preference(ctx).apply {
             key = "detection_reset"
             title = ctx.getString(R.string.model_params_reset)
+            isEnabled = !allDefault()
             isPersistent = false
             setOnPreferenceClickListener {
                 prefs().edit().remove(KEY_TRIGGER_GATE).apply()

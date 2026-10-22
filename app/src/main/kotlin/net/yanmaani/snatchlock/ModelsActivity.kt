@@ -14,6 +14,7 @@ import net.yanmaani.snatchlock.core.LuaEngine
 import net.yanmaani.snatchlock.model.ModelStore
 
 class ModelsActivity : ToolbarPrefsActivity() {
+    companion object { const val EXTRA_FLOW_ONBOARDING = "flow_onboarding" }
     override fun createFragment() = ModelsFragment()
     override fun titleRes() = R.string.models_title
 }
@@ -64,6 +65,15 @@ class ModelsFragment : PreferenceFragmentCompat() {
             isPersistent = false
             setOnPreferenceClickListener { filePicker.launch(arrayOf("*/*")); true }
         })
+        if (requireActivity().intent.getBooleanExtra(ModelsActivity.EXTRA_FLOW_ONBOARDING, false)) {
+            // end of the onboarding flow: finish here instead of a back arrow
+            screen.addPreference(Preference(ctx).apply {
+                key = "models_continue"
+                title = ctx.getString(R.string.onboarding_continue)
+                isPersistent = false
+                setOnPreferenceClickListener { requireActivity().finish(); true }
+            })
+        }
         screen.addPreference(Preference(ctx).apply {
             key = "models_info"
             summary = ctx.getString(R.string.onboarding_model_intro)

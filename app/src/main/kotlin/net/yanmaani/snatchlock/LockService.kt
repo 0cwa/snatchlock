@@ -40,12 +40,16 @@ class LockService : Service() {
         // Live diagnostics for the sensor-check screen (same process).
         @Volatile var armedNow: Boolean = false
             private set
+        // Capture runs only while the sensor-check screen is in the foreground.
+        @Volatile var debugCapture: Boolean = false
         private val debugBuf = ArrayDeque<String>()
         fun debugSnapshot(): List<String> = synchronized(debugBuf) { debugBuf.toList() }
+        fun debugClear() = synchronized(debugBuf) { debugBuf.clear() }
         private fun pushDebug(s: String) {
             synchronized(debugBuf) {
+                if (!debugCapture) return
                 debugBuf.addLast(s)
-                while (debugBuf.size > 10) debugBuf.removeFirst()
+                while (debugBuf.size > 14) debugBuf.removeFirst()
             }
         }
         const val SAMPLING_PERIOD_US = 20_000 // 50 Hz [CR]

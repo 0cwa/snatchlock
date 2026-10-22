@@ -32,7 +32,7 @@ class OnboardingFragment : PermsFragmentBase() {
             if (!PermChecks.adminActive(ctx)) return@setOnPreferenceClickListener true
             ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putBoolean("onboarded", true).apply()
-            startActivity(Intent(ctx, ModelsActivity::class.java))
+            startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ModelsActivity.EXTRA_FLOW_ONBOARDING, true))
             requireActivity().finish()
             true
         }
