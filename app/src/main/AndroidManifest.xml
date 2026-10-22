@@ -23,6 +23,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".SettingsActivity" android:exported="false"/>
+        <activity android:name=".ModelsActivity" android:exported="false"/>
+
         <service
             android:name=".LockService"
             android:exported="false"

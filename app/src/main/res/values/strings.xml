@@ -1,3 +1,73 @@
 <resources>
     <string name="app_name">SnatchLock</string>
+
+    <!-- Main screen -->
+    <string name="main_status_prefix">Status:</string>
+    <string name="main_status_active">active</string>
+    <string name="main_status_inactive">not active (%1$s)</string>
+    <string name="main_status_reason_admin">device admin not enabled</string>
+    <string name="main_status_reason_turned_off">protection turned off</string>
+    <string name="main_no_accelerometer">The device does not have an accelerometer.</string>
+    <string name="main_no_accelerometer_warn_title">Warning</string>
+    <string name="main_no_accelerometer_warn_body">This device has no accelerometer, so the app will not do anything. This button is enabled for debugging only.</string>
+    <string name="main_warning_permissions">NB! Some permissions are not enabled - the app may silently stop working with no warning.</string>
+    <string name="main_model_prefix">Model:</string>
+    <string name="main_lock_now">Lock now</string>
+    <string name="main_lock_confirm_title">Lock now</string>
+    <string name="main_lock_confirm_body">The device will lock now.</string>
+    <string name="menu_settings">Settings</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Permissions</string>
+    <string name="onboarding_permissions_rationale_notifications">Android requires apps that keep a service running to show an ongoing notification. It is also used to tell you why the device was locked, so a false positive is not confusing.</string>
+    <string name="onboarding_permissions_rationale_admin">Used to lock the device. Without this the app cannot perform its core function.</string>
+    <string name="onboarding_permissions_rationale_restrictions">Used to keep the service running. Without these the app may be disarmed unintentionally.</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_model_title">Model</string>
+    <string name="onboarding_model_intro">The default model Tree is recommended. If you want to set a custom threshold, use Box. You can also load a custom model.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_setup">Initial setup</string>
+    <string name="settings_setup_permissions">Set up permissions</string>
+    <string name="settings_section_detection">Detection</string>
+    <string name="settings_models">Models</string>
+    <string name="settings_about">About</string>
+
+    <!-- Models -->
+    <string name="models_title">Models</string>
+    <string name="models_add_new">Add new model…</string>
+    <string name="models_reset_default">Reset to default model</string>
+    <string name="model_params_reset">Reset model parameters to default</string>
+    <string name="model_params_reset_confirm_unnamed">Reset all parameters of %1$s to their defaults?</string>
+    <string name="model_no_params">This model has no parameters.</string>
+    <string name="model_default_badge">Default</string>
+    <string name="model_delete_hint">Select another model before deleting this one.</string>
+    <string name="model_import_invalid_title">Not a valid model file: %1$s</string>
+
+    <!-- Detection records -->
+    <string name="records_title">Save detection records</string>
+    <string name="records_subtitle">Keeps sensor data of each lock event on this device, for debugging.</string>
+
+    <!-- Test lock failures (main screen button) -->
+    <string name="test_lock_admin_missing">Device admin is not enabled.</string>
+    <string name="test_lock_not_secure">No PIN, pattern, or password is set.</string>
+    <string name="test_lock_already_locked">Screen is already locked. Unlock first, then test.</string>
+    <string name="test_lock_error">Couldn\'t lock: %1$s</string>
+
+    <!-- About -->
+    <string name="about_title">About</string>
+    <string name="about_body">SnatchLock locks your device when it is yanked rapidly. To test it, hold your phone still for a few seconds, then make a sudden movement.</string>
+    <string name="about_force_stop_note">If you force-stop SnatchLock from Android settings, protection is off until the next reboot or manual launch.</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_status_name">Status</string>
+    <string name="notif_channel_lock_name">Lock events</string>
+    <string name="notif_status_title">SnatchLock</string>
+    <string name="notif_status_active">Watching for sudden movement</string>
+    <string name="notif_status_disarmed">Not watching (screen off)</string>
+    <string name="notif_status_no_sensor">No accelerometer on this device</string>
+    <string name="notif_status_inactive">Not active: %1$s</string>
+    <string name="notif_lock_title">Device was locked owing to sudden motion</string>
+    <string name="notif_lock_text">Model: %1$s (%2$s, %3$s)</string>
 </resources>
