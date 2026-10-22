@@ -18,14 +18,19 @@ class LuaEngine private constructor(internal val globals: Globals) {
     // evaluate) survive in the chunk closure via setmetatable trickery is
     // unnecessary — LuaJ assigns them into _G per Lua 5.1 semantics after
     // setfenv; we capture them right after the call.
+    // LuaJ is NOT thread-safe: all calls on one Globals share a single call
+    // stack, so every interpreter entry point serializes on the engine.
     class Loaded(
+        private val engine: LuaEngine,
         val slug: String,
         val name: String,
         val params: List<ParamDecl>,
         private val evaluateFn: LuaValue,
     ) {
         fun evaluate(features: Map<String, Double>, params: Map<String, Double>): Boolean =
-            evaluateFn.call(toLuaTable(features), toLuaTable(params)).toboolean()
+            synchronized(engine) {
+                evaluateFn.call(toLuaTable(features), toLuaTable(params)).toboolean()
+            }
 
         companion object {
             fun toLuaTable(m: Map<String, Double>): LuaValue {
@@ -66,7 +71,7 @@ class LuaEngine private constructor(internal val globals: Globals) {
         }
     }
 
-    fun load(source: String, chunkName: String): Loaded {
+    @Synchronized fun load(source: String, chunkName: String): Loaded {
         val fn = globals.load(source, chunkName).checkfunction()
         // Execute the chunk so its top-level assignments land in _G.
         fn.call()
@@ -82,7 +87,7 @@ class LuaEngine private constructor(internal val globals: Globals) {
         val params = if (paramsField.isnil()) emptyList() else parseParams(paramsField)
         // Wipe chunk fields so a later failed load can't see stale globals.
         for (k in listOf("slug", "name", "params", "evaluate")) g.set(k, LuaValue.NIL)
-        return Loaded(slugField.tojstring(), nameField.tojstring(), params, evaluateFn)
+        return Loaded(this, slugField.tojstring(), nameField.tojstring(), params, evaluateFn)
     }
 
     private fun parseParams(v: LuaValue): List<ParamDecl> {
@@ -119,7 +124,7 @@ class LuaEngine private constructor(internal val globals: Globals) {
     // §D.1 smoke evaluation: run once against an all-zeros feature vector
     // with default params. An erroring model is NOT fatal (real models may
     // nil-index on zeros), but must run under the same rules as production.
-    fun smokeEvaluation(m: Loaded): Boolean? = try {
+    @Synchronized fun smokeEvaluation(m: Loaded): Boolean? = try {
         val zeros = buildMap<String, Double> {
             for (k in FeatureKeys.ALL) put(k, 0.0)
             put("peakBucket", 150.0)

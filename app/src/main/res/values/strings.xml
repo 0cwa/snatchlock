@@ -60,7 +60,7 @@
 
     <!-- Sensor check (debug) -->
     <string name="sensor_check_title">Sensor check</string>
-    <string name="sensor_check_summary">Live accelerometer values. Yank the phone and compare the peak with the 3 g trigger gate (29.4 m/s²).</string>
+    <string name="sensor_check_summary">Live accelerometer values and the detection pipeline log. Yank the phone and watch what happens.</string>
 
     <!-- Detection records -->
     <string name="records_title">Save detection records</string>

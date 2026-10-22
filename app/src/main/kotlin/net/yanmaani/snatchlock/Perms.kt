@@ -129,14 +129,6 @@ abstract class PermsFragmentBase : PreferenceFragmentCompat() {
             // the state is actually granted (refreshed on resume).
             p.setOnPreferenceChangeListener { _, _ -> row.action(this); false }
         }
-        val status = findPreference<Preference>("onboarding_status")
-        if (status != null) {
-            status.summary = when {
-                !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_no_accelerometer)
-                PermChecks.allGranted(ctx) -> ctx.getString(R.string.perms_all_granted)
-                else -> ctx.getString(R.string.perms_missing_some)
-            }
-        }
         onRowsRefreshed(PermChecks.allGranted(ctx))
     }
 

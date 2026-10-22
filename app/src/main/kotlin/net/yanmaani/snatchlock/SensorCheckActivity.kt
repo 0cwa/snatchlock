@@ -48,11 +48,17 @@ class SensorCheckFragment : Fragment() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            text?.text = String.format(
+            val sb = StringBuilder()
+            sb.append(String.format(
                 "x = %8.2f m/s²\ny = %8.2f m/s²\nz = %8.2f m/s²\n|a| = %8.2f m/s²\n\npeak since opening: %6.2f m/s² (%.1f g)\nsamples: %d",
                 last[0], last[1], last[2],
                 sqrt(last[0]*last[0] + last[1]*last[1] + last[2]*last[2].toDouble()).toFloat(),
-                peak, peak / 9.81, samples)
+                peak, peak / 9.81, samples))
+            sb.append("\n\nservice: ")
+                .append(if (LockService.armedNow) "armed" else "NOT armed")
+                .append("\npipeline log:\n")
+            for (line in LockService.debugSnapshot()) sb.append(line).append('\n')
+            text?.text = sb.toString()
             handler.postDelayed(this, 100)
         }
     }

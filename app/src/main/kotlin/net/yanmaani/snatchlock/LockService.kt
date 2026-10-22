@@ -35,6 +35,18 @@ class LockService : Service() {
         const val CHANNEL_STATUS = "status"
         const val CHANNEL_ALERT = "alert"
         const val ACTION_TEST_LOCK = "net.yanmaani.snatchlock.TEST_LOCK"
+
+        // Live diagnostics for the sensor-check screen (same process).
+        @Volatile var armedNow: Boolean = false
+            private set
+        private val debugBuf = ArrayDeque<String>()
+        fun debugSnapshot(): List<String> = synchronized(debugBuf) { debugBuf.toList() }
+        private fun pushDebug(s: String) {
+            synchronized(debugBuf) {
+                debugBuf.addLast(s)
+                while (debugBuf.size > 10) debugBuf.removeFirst()
+            }
+        }
         const val SAMPLING_PERIOD_US = 20_000 // 50 Hz [CR]
         const val MAX_REPORT_LATENCY_US = 1_000_000 // 1 s batching [CR]
     }
@@ -154,7 +166,7 @@ class LockService : Service() {
                 recordStore?.record(capturedModel, params, candidate, f, capture)
                 intervene()
             }
-        }.also { it.debugLog = { s -> Log.i(TAG, s) } }
+        }.also { it.debugLog = { s -> Log.i(TAG, s); pushDebug(s) } }
         detectorThread = HandlerThread("detector").apply { start() }
         sampleCount = 0
         Log.i(TAG, "armed: sensor=${accel.name} model=${model.slug} params=$params")
@@ -163,12 +175,14 @@ class LockService : Service() {
             android.os.Handler(detectorThread!!.looper)
         )
         armed = true
+        armedNow = true
         updateNotification()
     }
 
     private fun disarm() {
         if (!armed) return
         armed = false
+        armedNow = false
         Log.i(TAG, "disarmed")
         sensorManager.unregisterListener(sensorListener)
         val pendingWork = pipeline?.onDisarm() ?: true

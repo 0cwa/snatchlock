@@ -184,7 +184,12 @@ class Pipeline(
         f["peakMaxSecondDeriv"] = c.maxSecondDeriv
         f["t_peak"] = t
 
-        val accept = try { model.evaluate(f, params) } catch (_: Exception) { false }
+        val accept = try {
+            model.evaluate(f, params)
+        } catch (e: Exception) {
+            dbg("model error: ${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
         dbg("verdict: ${if (accept) "ACCEPT" else "reject"} peak=${fmt(c.peakMag)}")
         verdict(accept, c, f)
     }

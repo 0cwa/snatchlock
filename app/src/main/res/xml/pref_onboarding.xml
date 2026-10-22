@@ -2,9 +2,6 @@
 <!-- Rows are filled in programmatically (PermsFragmentBase) because granted
      state is dynamic. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
-    <Preference
-        android:key="onboarding_status"
-        android:selectable="false" />
     <SwitchPreferenceCompat
         android:key="row_notifications"
         android:title="@string/settings_notifications" />
