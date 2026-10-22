@@ -2,7 +2,7 @@
     <string name="app_name">SnatchLock</string>
 
     <!-- Main screen -->
-    <string name="main_hero_protected">Protected</string>
+    <string name="main_hero_protected">Active</string>
     <string name="main_hero_inactive">Not active</string>
     <string name="main_status_reason_admin">Device admin not enabled.</string>
     <string name="main_status_reason_turned_off">protection turned off</string>
@@ -35,7 +35,7 @@
     <string name="settings_alarms">Exact alarms</string>
     <string name="admin_enable_hint">Android no longer allows apps to open the admin dialog. Please enable SnatchLock in: Settings → Security &amp; privacy → More security settings → Device admin apps.</string>
     <string name="chip_granted">granted</string>
-    <string name="perms_all_granted">All set.</string>
+    <string name="settings_permissions_count">%1$d/%2$d</string>
     <string name="perms_missing_some">Flick a switch to grant it. Granted rows tick on.</string>
     <string name="records_state_on">On</string>
     <string name="records_state_off">Off</string>
@@ -47,13 +47,16 @@
     <string name="models_title">Models</string>
     <string name="models_add_new">Add new model…</string>
     <string name="models_params_title">Model settings</string>
+    <string name="detection_settings_title">Detection settings</string>
+    <string name="detection_trigger_gate">Trigger gate</string>
+    <string name="detection_trigger_gate_desc">Raw acceleration magnitude (m/s\u00B2) that starts detection. Higher = fewer locks. 29.4 \u2248 3 g.</string>
     <string name="settings_permissions_missing">%1$d not granted yet</string>
     <string name="model_import_invalid_generic">unreadable or invalid Lua</string>
     <string name="models_reset_default">Reset to default model</string>
     <string name="model_params_reset">Reset model parameters to default</string>
     <string name="model_params_reset_confirm_unnamed">Reset all parameters of %1$s to their defaults?</string>
     <string name="model_no_params">This model has no parameters.</string>
-    <string name="model_default_badge">Default</string>
+    <string name="models_default_suffix">\u00A0(default model)</string>
     <string name="model_delete_confirm">Delete model %1$s?</string>
     <string name="model_builtin_undeletable">Built-in models cannot be deleted.</string>
     <string name="model_import_invalid_title">Not a valid model file: %1$s</string>

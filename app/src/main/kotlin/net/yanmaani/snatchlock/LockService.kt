@@ -35,6 +35,7 @@ class LockService : Service() {
         const val CHANNEL_STATUS = "status"
         const val CHANNEL_ALERT = "alert"
         const val ACTION_TEST_LOCK = "net.yanmaani.snatchlock.TEST_LOCK"
+        const val ACTION_REARM = "net.yanmaani.snatchlock.REARM"
 
         // Live diagnostics for the sensor-check screen (same process).
         @Volatile var armedNow: Boolean = false
@@ -62,6 +63,12 @@ class LockService : Service() {
     private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
     private var recordStore: DetectionRecordStore? = null
+    private var logEnabled = false
+
+    // Detection records doubles as the log switch: off = nothing written to
+    // the system log.
+    private fun log(msg: String) { if (logEnabled) Log.i(TAG, msg) }
+    private fun logErr(msg: String, e: Exception? = null) { if (logEnabled) Log.e(TAG, msg, e) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -84,7 +91,7 @@ class LockService : Service() {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val dt = (now - rateWindowStart) / 1000.0
                 rateWindowStart = now
-                Log.i(TAG, "alive: 500 samples in %.2fs (~%.0f Hz)".format(dt, if (dt > 0) 500.0 / dt else 0.0))
+                log("alive: 500 samples in %.2fs (~%.0f Hz)".format(dt, if (dt > 0) 500.0 / dt else 0.0))
             }
             pipeline?.onSample(Sample(
                 event.timestamp / 1_000_000.0,
@@ -106,9 +113,8 @@ class LockService : Service() {
         adminComponent = ComponentName(this, AdminReceiver::class.java)
         store = ModelStore(this)
         store.ensureBuiltins()
-        if (getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false)) {
-            recordStore = DetectionRecordStore(this)
-        }
+        logEnabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false)
+        if (logEnabled) recordStore = DetectionRecordStore(this)
         startForeground(NOTIF_ID, buildNotification())
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -122,10 +128,14 @@ class LockService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification())
+        if (intent?.action == ACTION_REARM) {
+            disarm()
+            if ((getSystemService(POWER_SERVICE) as PowerManager).isInteractive) arm()
+        }
         if (intent?.action == ACTION_TEST_LOCK) {
             val reason = testLock()
             if (reason != null) {
-                Log.w(TAG, "test lock: $reason")
+                log("test lock: $reason")
                 android.widget.Toast.makeText(this, reason, android.widget.Toast.LENGTH_LONG).show()
             }
         }
@@ -159,11 +169,11 @@ class LockService : Service() {
         if (!dpm.isAdminActive(adminComponent)) { updateNotification(); return }
         if (armed) return
         val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: run {
-            Log.w(TAG, "no accelerometer"); updateNotification(); return
+            log("no accelerometer"); updateNotification(); return
         }
         // fresh pipeline per arm: no cross-unlock contamination (v1.0 §6)
         val model = try { store.load() } catch (e: Exception) {
-            Log.e(TAG, "model load failed: ${e.message}"); updateNotification(); return
+            logErr("model load failed: ${e.message}"); updateNotification(); return
         }
         val params = store.paramsFor(model)
         val capturedModel = model
@@ -172,11 +182,15 @@ class LockService : Service() {
                 recordStore?.record(capturedModel, params, candidate, f, capture)
                 intervene()
             }
-        }.also { it.debugLog = { s -> Log.i(TAG, s); pushDebug(s) } }
+        }.also {
+            it.debugLog = { s -> log(s); pushDebug(s) }
+            it.peakThreshold = getSharedPreferences("settings", MODE_PRIVATE)
+                .getFloat(DetectionSettingsFragment.KEY_TRIGGER_GATE, DetectionSettingsFragment.DEFAULT_GATE.toFloat()).toDouble()
+        }
         detectorThread = HandlerThread("detector").apply { start() }
         sampleCount = 0
         rateWindowStart = android.os.SystemClock.elapsedRealtime()
-        Log.i(TAG, "armed: sensor=${accel.name} model=${model.slug} params=$params")
+        log("armed: sensor=${accel.name} model=${model.slug} params=$params gate=${pipeline?.peakThreshold}")
         sensorManager.registerListener(
             sensorListener, accel, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US,
             android.os.Handler(detectorThread!!.looper)
@@ -190,7 +204,7 @@ class LockService : Service() {
         if (!armed) return
         armed = false
         armedNow = false
-        Log.i(TAG, "disarmed")
+        log("disarmed")
         sensorManager.unregisterListener(sensorListener)
         val pendingWork = pipeline?.onDisarm() ?: true
         if (pendingWork) {
@@ -212,10 +226,10 @@ class LockService : Service() {
             val v = getSystemService(VIBRATOR_SERVICE) as Vibrator
             v.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
             dpm.lockNow()
-            Log.i(TAG, "locked: snatch verdict accepted")
+            log("locked: snatch verdict accepted")
             alertNotification()
         } catch (e: Exception) {
-            Log.e(TAG, "lockNow failed", e)
+            logErr("lockNow failed", e)
         }
     }
 

@@ -21,7 +21,7 @@ class ModelsActivity : ToolbarPrefsActivity() {
 // Model management: radio selection (tap = select, long-press = delete,
 // built-ins undeletable), Add new below the list, selected model's
 // parameters in a subpage so the layout does not shift.
-class ModelsFragment : PreferenceFragmentCompat() {
+class ModelsFragment : SnatchLockPrefsFragment() {
 
     private val store by lazy { ModelStore(requireContext()) }
     private var lastImportError = ""
@@ -52,7 +52,7 @@ class ModelsFragment : PreferenceFragmentCompat() {
                 key = "model_$slug"
                 title = m?.name ?: slug
                 summary = "$slug, ${m?.hash ?: "?"}" +
-                    if (slug == ModelStore.DEFAULT_SLUG) "  ·  ${ctx.getString(R.string.model_default_badge)}" else ""
+                    if (slug == ModelStore.DEFAULT_SLUG) ctx.getString(R.string.models_default_suffix) else ""
                 checked = slug == selected
                 setOnPreferenceClickListener { select(slug); true }
                 onLongClick = { maybeDelete(slug); true }
@@ -88,6 +88,16 @@ class ModelsFragment : PreferenceFragmentCompat() {
                 isPersistent = false
             })
         }
+        screen.addPreference(Preference(ctx).apply {
+            key = "detection_settings"
+            title = ctx.getString(R.string.detection_settings_title)
+            isPersistent = false
+            setOnPreferenceClickListener {
+                startActivity(Intent(ctx, DetectionSettingsActivity::class.java)
+                    .putExtra(ToolbarPrefsActivity.EXTRA_UP, true))
+                true
+            }
+        })
 
         preferenceScreen = screen
         screen.clearIconSpace()

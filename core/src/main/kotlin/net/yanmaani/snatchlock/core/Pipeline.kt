@@ -55,6 +55,11 @@ class Pipeline(
 
     // Debug logging hook (Android layer forwards to logcat); off by default.
     var debugLog: ((String) -> Unit)? = null
+
+    // Raw-acceleration trigger gate; default per PipelineConfig, user-tunable
+    // via Detection settings.
+    var peakThreshold: Double = PipelineConfig.PEAK_THRESHOLD
+
     private fun dbg(s: String) { debugLog?.invoke(s) }
     private var lastTriggerT = Double.NEGATIVE_INFINITY
     private val armed = ArrayDeque<Candidate>()   // phase A: awaiting scan
@@ -83,13 +88,13 @@ class Pipeline(
         }
 
         // Phase A: arm triggers under cooldown.
-        if (s.mag > PipelineConfig.PEAK_THRESHOLD &&
+        if (s.mag > peakThreshold &&
             s.t - lastTriggerT > PipelineConfig.TRIGGER_COOLDOWN_MS
         ) {
             armed.add(Candidate(tPeak = s.t, peakMag = s.mag))
             lastTriggerT = s.t
             triggers++
-            dbg("trigger armed: peak=${fmt(s.mag)} (gate ${fmt(PipelineConfig.PEAK_THRESHOLD)})")
+            dbg("trigger armed: peak=${fmt(s.mag)} (gate ${fmt(peakThreshold)})")
         }
 
         // Evaluation: readiness whenever POST tail is delivered.

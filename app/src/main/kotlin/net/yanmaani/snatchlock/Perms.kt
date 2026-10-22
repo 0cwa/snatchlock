@@ -76,7 +76,7 @@ class PermRow(
 
 // Onboarding permission rows as switches (AOSP pattern: toggles start off
 // and flick on when the flow succeeds; granted rows stay on and inactive).
-abstract class PermsFragmentBase : PreferenceFragmentCompat() {
+abstract class PermsFragmentBase : SnatchLockPrefsFragment() {
 
     interface Host {
         fun launchNotif()

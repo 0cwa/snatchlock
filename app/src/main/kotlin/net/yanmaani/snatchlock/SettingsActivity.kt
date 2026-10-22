@@ -14,7 +14,7 @@ class SettingsActivity : ToolbarPrefsActivity() {
     override fun titleRes() = R.string.settings_title
 }
 
-class SettingsFragment : PreferenceFragmentCompat() {
+class SettingsFragment : SnatchLockPrefsFragment() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.pref_settings, rootKey)
@@ -28,9 +28,10 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     private fun refresh() {
         val ctx = requireContext()
+        val granted = PermChecks.rows(ctx).count { it.granted() }
+        val total = PermChecks.rows(ctx).size
         findPreference<Preference>("settings_permissions")?.summary =
-            if (PermChecks.allGranted(ctx)) ctx.getString(R.string.perms_all_granted)
-            else ctx.getString(R.string.settings_permissions_missing, PermChecks.missingCount(ctx))
+            ctx.getString(R.string.settings_permissions_count, granted, total)
         findPreference<Preference>("settings_permissions")?.setOnPreferenceClickListener {
             startActivity(Intent(ctx, OnboardingActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
         }
