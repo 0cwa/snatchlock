@@ -31,7 +31,9 @@
     <string name="settings_admin">Device admin</string>
     <string name="settings_battery">Battery optimization</string>
     <string name="settings_alarms">Exact alarms</string>
-    <string name="admin_enable_hint">Device admin must be enabled by hand (owing to decisions made by Google):\n1. Open Security &amp; privacy in Settings (the button below opens it).\n2. Go to More security &amp; privacy → Device admin.\n3. Try to enable SnatchLock.\n4. Open the Settings app and go to Apps → SnatchLock.\n5. Tap the three dots in the top right corner, select more options, and enable restricted settings.\n6. Go back to Security &amp; privacy → More → Device admin.\n7. Enable SnatchLock.</string>
+    <string name="admin_enable_hint">Device admin must be enabled by hand. This is due to decisions made by Google.</string>
+    <string name="admin_enable_steps">1. Open Security &amp; privacy in Settings.\n2. Go to More security &amp; privacy > Device admin.\n3. Tap the grayed out menu item for SnatchLock, then dismiss the warning.\n4. Go back to the main page of Settings, then go to Apps > SnatchLock.\n5. Tap the three dots in the top right > More options > Allow restricted settings and authenticate.\nNB. If there are no dots, it is because you did not do step 3.\n6. Go back to the main page, then go to Security and privacy > Device admin.\n7. Activate SnatchLock as a device admin app with the ability to lock the screen.</string>
+    <string name="admin_open_settings">Open Security &amp; privacy</string>
     <string name="settings_permissions_count">%1$d/%2$d</string>
     <string name="settings_section_detection">Detection</string>
     <string name="settings_models">Models</string>
@@ -44,8 +46,6 @@
     <string name="detection_settings_title">Detection settings</string>
     <string name="detection_trigger_gate">Trigger gate</string>
     <string name="detection_trigger_gate_desc">Raw acceleration magnitude (m/s\u00B2) that causes the model to run. Higher = less sensitive.</string>
-    <string name="detection_cooldown">Trigger cooldown</string>
-    <string name="detection_cooldown_desc">Minimum time between triggers (ms). Higher = fewer locks.</string>
     <string name="model_import_invalid_generic">unreadable or invalid Lua</string>
     <string name="models_reset_default">Reset to default model</string>
     <string name="model_params_reset">Reset parameters to default</string>

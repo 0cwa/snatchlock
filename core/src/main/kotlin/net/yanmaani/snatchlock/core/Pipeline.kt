@@ -59,7 +59,6 @@ class Pipeline(
     // Trigger knobs, default per PipelineConfig, user-tunable via Detection
     // settings.
     var peakThreshold: Double = PipelineConfig.PEAK_THRESHOLD
-    var triggerCooldown: Double = PipelineConfig.TRIGGER_COOLDOWN_MS
 
     private fun dbg(s: String) { debugLog?.invoke(s) }
     private var lastTriggerT = Double.NEGATIVE_INFINITY
@@ -90,7 +89,7 @@ class Pipeline(
 
         // Phase A: arm triggers under cooldown.
         if (s.mag > peakThreshold &&
-            s.t - lastTriggerT > triggerCooldown
+            s.t - lastTriggerT > PipelineConfig.TRIGGER_COOLDOWN_MS
         ) {
             armed.add(Candidate(tPeak = s.t, peakMag = s.mag))
             lastTriggerT = s.t

@@ -58,31 +58,16 @@ class DetectionSettingsFragment : PreferenceFragmentCompat() {
             }
         })
         screen.addPreference(Preference(ctx).apply {
-            key = "trigger_cooldown"
-            title = "${ctx.getString(R.string.detection_cooldown)}: %.0f".format(cooldown())
-            summary = ctx.getString(R.string.detection_cooldown_desc)
+            key = "detection_reset"
+            title = ctx.getString(R.string.model_params_reset)
             isPersistent = false
             setOnPreferenceClickListener {
-                numberDialog(ctx.getString(R.string.detection_cooldown),
-                    ctx.getString(R.string.detection_cooldown_desc), cooldown()) { v ->
-                    store(KEY_COOLDOWN, v.coerceIn(MIN_COOLDOWN, MAX_COOLDOWN))
-                }
+                prefs().edit().remove(KEY_TRIGGER_GATE).apply()
+                rearm()
+                rebuild()
                 true
             }
         })
-        if (!allDefault()) {
-            screen.addPreference(Preference(ctx).apply {
-                key = "detection_reset"
-                title = ctx.getString(R.string.model_params_reset)
-                isPersistent = false
-                setOnPreferenceClickListener {
-                    prefs().edit().remove(KEY_TRIGGER_GATE).remove(KEY_COOLDOWN).apply()
-                    rearm()
-                    rebuild()
-                    true
-                }
-            })
-        }
         preferenceScreen = screen
         screen.clearIconSpace()
     }

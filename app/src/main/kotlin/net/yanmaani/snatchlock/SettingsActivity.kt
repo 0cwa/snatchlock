@@ -36,7 +36,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             startActivity(Intent(ctx, OnboardingActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
         }
         findPreference<Preference>("settings_models")?.setOnPreferenceClickListener {
-            startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+            startActivity(Intent(ctx, ModelsActivity::class.java)); true
         }
         findPreference<Preference>("settings_sensor_check")?.setOnPreferenceClickListener {
             startActivity(Intent(ctx, SensorCheckActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true

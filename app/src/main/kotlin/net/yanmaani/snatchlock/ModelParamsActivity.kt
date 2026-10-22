@@ -58,23 +58,21 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
                 setOnPreferenceClickListener { editParam(m, p); true }
             })
         }
-        if (store.isNonDefaultParams(m.slug)) {
-            screen.addPreference(Preference(ctx).apply {
-                key = "params_reset"
-                title = ctx.getString(R.string.model_params_reset)
-                isPersistent = false
-                setOnPreferenceClickListener {
-                    AlertDialog.Builder(ctx)
-                        .setMessage(ctx.getString(R.string.model_params_reset_confirm_unnamed, m.name))
-                        .setPositiveButton(android.R.string.ok) { _, _ ->
-                            store.resetParams(m.slug); rebuild()
-                        }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                    true
-                }
-            })
-        }
+        screen.addPreference(Preference(ctx).apply {
+            key = "params_reset"
+            title = ctx.getString(R.string.model_params_reset)
+            isPersistent = false
+            setOnPreferenceClickListener {
+                AlertDialog.Builder(ctx)
+                    .setMessage(ctx.getString(R.string.model_params_reset_confirm_unnamed, m.name))
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        store.resetParams(m.slug); rebuild()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+                true
+            }
+        })
         preferenceScreen = screen
         screen.clearIconSpace()
     }

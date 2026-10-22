@@ -94,13 +94,7 @@ abstract class PermsFragmentBase : PreferenceFragmentCompat() {
         } else {
             // SDK 34+: the admin dialog is a no-op for targetSdk>=34 apps; walk
             // the user through enabling it by hand (Google's restrictions).
-            androidx.appcompat.app.AlertDialog.Builder(ctx)
-                .setTitle(ctx.getString(R.string.settings_admin))
-                .setMessage(R.string.admin_enable_hint)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    adminIntent.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
-                }
-                .show()
+            adminIntent.launch(Intent(ctx, AdminInstructionsActivity::class.java))
         }
     }
     fun launchBattery() {

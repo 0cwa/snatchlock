@@ -187,8 +187,6 @@ class LockService : Service() {
             val prefs = getSharedPreferences("settings", MODE_PRIVATE)
             it.peakThreshold = prefs.getFloat(DetectionSettingsFragment.KEY_TRIGGER_GATE,
                 DetectionSettingsFragment.DEFAULT_GATE.toFloat()).toDouble()
-            it.triggerCooldown = prefs.getFloat(DetectionSettingsFragment.KEY_COOLDOWN,
-                DetectionSettingsFragment.DEFAULT_COOLDOWN.toFloat()).toDouble()
         }
         detectorThread = HandlerThread("detector").apply { start() }
         sampleCount = 0
