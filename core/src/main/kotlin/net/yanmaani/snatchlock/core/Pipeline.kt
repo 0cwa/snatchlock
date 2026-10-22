@@ -45,7 +45,7 @@ fun peakBucket(m: Double): Double =
 class Pipeline(
     private val model: Model,
     private val params: Map<String, Double> = emptyMap(),
-    private val onVerdict: (Candidate, Map<String, Double>, Boolean) -> Unit,
+    private val onVerdict: (Candidate, Map<String, Double>, Boolean, List<Sample>) -> Unit,
 ) {
     val raw = RingBuffer()
     val res = Resampler()
@@ -167,7 +167,11 @@ class Pipeline(
 
     private fun verdict(accept: Boolean, c: Candidate, f: Map<String, Double>) {
         verdicts++
-        onVerdict(c, f, accept)
+        // capture window for detection records (v1.1 §D.6)
+        val cap = raw.samples.filter {
+            it.t >= c.tPeak - PipelineConfig.PRE_START_MS && it.t <= c.tPeak + PipelineConfig.POST_END_MS
+        }
+        onVerdict(c, f, accept, cap)
     }
 
     // Called on disarm (v1.0 §6/§7.6): keep pending work, clear raw only if

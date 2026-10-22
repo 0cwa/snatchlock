@@ -27,7 +27,7 @@ class PipelineTest {
     fun syntheticSnatchTriggersAndScans() {
         val m = Model { _, _ -> true }
         var accepted: Boolean? = null
-        val p = Pipeline(m, emptyMap()) { _, _, acc -> accepted = acc }
+        val p = Pipeline(m, emptyMap()) { _, _, acc, _ -> accepted = acc }
         var t = 0.0
         while (t <= 5200.0) {
             p.onSample(snatchSignal(t))
@@ -45,7 +45,7 @@ class PipelineTest {
     @Test
     fun quietPhoneNeverTriggers() {
         val m = Model { _, _ -> true }
-        val p = Pipeline(m, emptyMap()) { _, _, _ -> }
+        val p = Pipeline(m, emptyMap()) { _, _, _, _ -> }
         var t = 0.0
         repeat(300) {
             p.onSample(Sample(t, 0.1 * sin(t), 0.1 * cos(t), 9.8)); t += 20.0
@@ -59,7 +59,7 @@ class PipelineTest {
     fun modelErrorCountsAsReject() {
         val boom = Model { _, _ -> error("bad model") }
         var rejected = false
-        val p = Pipeline(boom, emptyMap()) { _, _, acc -> if (!acc) rejected = true }
+        val p = Pipeline(boom, emptyMap()) { _, _, acc, _ -> if (!acc) rejected = true }
         var t = 0.0
         while (t <= 5200.0) {
             p.onSample(snatchSignal(t)); t += 20.0

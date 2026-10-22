@@ -27,6 +27,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var permsButton: Button
     private lateinit var modelsButton: Button
     private lateinit var permsStatus: TextView
+    private lateinit var recordsStatus: TextView
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
@@ -43,6 +44,14 @@ class SettingsActivity : AppCompatActivity() {
         permsStatus = TextView(this)
         permsButton = Button(this).apply { text = getString(R.string.settings_setup_permissions) }
         modelsButton = Button(this).apply { text = getString(R.string.settings_models) }
+        val recordsToggle = Button(this).apply {
+            text = getString(R.string.records_title)
+            setOnClickListener {
+                val sp = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                sp.edit().putBoolean("records", !sp.getBoolean("records", false)).apply()
+                refresh()
+            }
+        }
         val aboutButton = Button(this).apply { text = getString(R.string.settings_about) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -58,7 +67,10 @@ class SettingsActivity : AppCompatActivity() {
                 textSize = 14f
             })
             addView(modelsButton)
+            addView(recordsToggle)
             addView(aboutButton)
+            recordsStatus = TextView(this@SettingsActivity)
+            addView(recordsStatus)
         }
         setContentView(root)
 
@@ -111,6 +123,10 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
+        if (this::recordsStatus.isInitialized) {
+            recordsStatus.text = if (getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false))
+                "on" else "off"
+        }
         val missing = permState()
         permsStatus.text = if (missing.isEmpty()) "" else "Missing: " + missing.joinToString(", ") { it.first }
         permsButton.isEnabled = true

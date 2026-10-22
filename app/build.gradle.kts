@@ -1,3 +1,5 @@
+import java.io.File
+import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -24,6 +26,16 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            val kp = rootProject.file("keystore.properties")
+            if (kp.exists()) {
+                val pf = loadKeystoreProps(kp)
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = file(pf[0])
+                    storePassword = pf[1]
+                    keyAlias = pf[2]
+                    keyPassword = pf[3]
+                }
+            }
         }
     }
 
@@ -54,4 +66,11 @@ val copyModels = tasks.register<Copy>("copyBuiltinModels") {
 }
 tasks.named("preBuild") {
     dependsOn(copyModels)
+}
+
+fun loadKeystoreProps(f: File): List<String> {
+    val p = Properties()
+    f.inputStream().use { p.load(it) }
+    return listOf(p.getProperty("storeFile"), p.getProperty("storePassword"),
+        p.getProperty("keyAlias"), p.getProperty("keyPassword"))
 }

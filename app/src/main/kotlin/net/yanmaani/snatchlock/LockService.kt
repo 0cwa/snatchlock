@@ -49,6 +49,7 @@ class LockService : Service() {
     private var detectorThread: HandlerThread? = null
     @Volatile private var armed = false
     @Volatile private var pipeline: Pipeline? = null
+    private var recordStore: DetectionRecordStore? = null
 
     private val queue = ArrayBlockingQueue<Sample>(200)
     @Volatile private var running = false
@@ -88,13 +89,18 @@ class LockService : Service() {
         adminComponent = ComponentName(this, AdminReceiver::class.java)
         store = ModelStore(this)
         store.ensureBuiltins()
+        if (getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false)) {
+            recordStore = DetectionRecordStore(this)
+        }
         startForeground(NOTIF_ID, buildNotification())
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }, RECEIVER_NOT_EXPORTED)
-        arm()
+        // Boot/start racing the screen state: arm right away if already on.
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (pm.isInteractive) arm()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,6 +113,21 @@ class LockService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // restart ladder, v1.0 §5 layer 2: exact alarm restart
+        val am = getSystemService(ALARM_SERVICE) as android.app.AlarmManager
+        val pi = android.app.PendingIntent.getForegroundService(
+            this, 1, Intent(this, LockService::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_ONE_SHOT)
+        val trigger = android.os.SystemClock.elapsedRealtime() + 2000
+        if (android.os.Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pi)
+        } else {
+            am.setExactAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pi)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -129,8 +150,12 @@ class LockService : Service() {
             Log.e(TAG, "model load failed: ${e.message}"); updateNotification(); return
         }
         val params = store.paramsFor(model)
-        pipeline = Pipeline({ f, p -> model.evaluate(f, p) }, params) { _, _, accepted ->
-            if (accepted) intervene()
+        val capturedModel = model
+        pipeline = Pipeline({ f, p -> capturedModel.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
+            if (accepted) {
+                recordStore?.record(capturedModel, params, candidate, f, capture)
+                intervene()
+            }
         }
         queue.clear()
         detectorThread = HandlerThread("detector").apply {
