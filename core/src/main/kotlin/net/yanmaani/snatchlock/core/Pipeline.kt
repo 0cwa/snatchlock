@@ -52,6 +52,10 @@ class Pipeline(
 
     var samples = 0; var triggers = 0; var scans = 0; var candidates = 0
     var cvDiscards = 0; var verdicts = 0
+
+    // Debug logging hook (Android layer forwards to logcat); off by default.
+    var debugLog: ((String) -> Unit)? = null
+    private fun dbg(s: String) { debugLog?.invoke(s) }
     private var lastTriggerT = Double.NEGATIVE_INFINITY
     private val armed = ArrayDeque<Candidate>()   // phase A: awaiting scan
     private val scanned = ArrayDeque<Candidate>() // awaiting evaluation
@@ -69,7 +73,12 @@ class Pipeline(
             if (last - c.tPeak >= PipelineConfig.SCAN_WAIT_MS) {
                 val scannedC = scan(c)
                 scans++
-                if (scannedC != null) { candidates++; scanned.add(scannedC) }
+                if (scannedC != null) {
+                    candidates++; scanned.add(scannedC)
+                    dbg("scan ok: peak=${fmt(c.peakMag)} maxD1=${fmt(scannedC.maxFirstDeriv)} minD2=${fmt(scannedC.minSecondDeriv)} maxD2=${fmt(scannedC.maxSecondDeriv)}")
+                } else {
+                    dbg("scan reject: peak=${fmt(c.peakMag)} maxD1=${fmt(c.maxFirstDeriv)} minD2=${fmt(c.minSecondDeriv)} maxD2=${fmt(c.maxSecondDeriv)}")
+                }
             } else armed.add(c)
         }
 
@@ -80,6 +89,7 @@ class Pipeline(
             armed.add(Candidate(tPeak = s.t, peakMag = s.mag))
             lastTriggerT = s.t
             triggers++
+            dbg("trigger armed: peak=${fmt(s.mag)} (gate ${fmt(PipelineConfig.PEAK_THRESHOLD)})")
         }
 
         // Evaluation: readiness whenever POST tail is delivered.
@@ -124,7 +134,10 @@ class Pipeline(
         val t = c.tPeak
         // raw buffer must reach back to PRE start
         val first = raw.firstT
-        if (first == null || first > t - PipelineConfig.PRE_START_MS) { verdict(false, c, emptyMap()); return }
+        if (first == null || first > t - PipelineConfig.PRE_START_MS) {
+            dbg("eval reject: pre-window missing (firstT=${fmt(first ?: 0.0)})")
+            verdict(false, c, emptyMap()); return
+        }
 
         val preFrom = res.firstIndexAtOrAfter(t - PipelineConfig.PRE_START_MS)
         val preEndIdx = res.firstIndexAtOrAfter(t) // sample at/after t_peak included
@@ -135,11 +148,17 @@ class Pipeline(
         if (preFrom >= res.size || postFrom >= res.size ||
             preN < PipelineConfig.MIN_RESAMPLED || postN < PipelineConfig.MIN_RESAMPLED ||
             preN > PipelineConfig.MAX_RESAMPLED || postN > PipelineConfig.MAX_RESAMPLED
-        ) { verdict(false, c, emptyMap()); return }
+        ) {
+            dbg("eval reject: resampled pre=$preN post=$postN (need ${PipelineConfig.MIN_RESAMPLED}..${PipelineConfig.MAX_RESAMPLED})")
+            verdict(false, c, emptyMap()); return
+        }
 
         // CV gate on raw intervals across the full candidate span [CR].
         val span = raw.samples.filter { it.t >= t - PipelineConfig.PRE_START_MS && it.t <= t + PipelineConfig.POST_END_MS }
-        if (span.size < 3) { verdict(false, c, emptyMap()); return }
+        if (span.size < 3) {
+            dbg("eval reject: cv span too short")
+            verdict(false, c, emptyMap()); return
+        }
         val dts = DoubleArray(span.size - 1) { span[it + 1].t - span[it].t }
         var sum = 0.0
         for (d in dts) sum += d
@@ -147,7 +166,11 @@ class Pipeline(
         var sq = 0.0
         for (d in dts) sq += (d - mean) * (d - mean)
         val cv = sqrt(sq / (dts.size - 1)) / mean
-        if (cv > PipelineConfig.CV_GATE) { cvDiscards++; verdict(false, c, emptyMap()); return }
+        if (cv > PipelineConfig.CV_GATE) {
+            cvDiscards++
+            dbg("eval reject: cv=${fmt(cv)} (gate ${fmt(PipelineConfig.CV_GATE)})")
+            verdict(false, c, emptyMap()); return
+        }
 
         val pre = Features.extract(res, preFrom, preFrom + preN)
         val post = Features.extract(res, postFrom, postFrom + postN)
@@ -162,8 +185,11 @@ class Pipeline(
         f["t_peak"] = t
 
         val accept = try { model.evaluate(f, params) } catch (_: Exception) { false }
+        dbg("verdict: ${if (accept) "ACCEPT" else "reject"} peak=${fmt(c.peakMag)}")
         verdict(accept, c, f)
     }
+
+    private fun fmt(v: Double): String = String.format("%.2f", v)
 
     private fun verdict(accept: Boolean, c: Candidate, f: Map<String, Double>) {
         verdicts++

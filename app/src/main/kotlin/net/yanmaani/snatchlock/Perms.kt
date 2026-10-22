@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import net.yanmaani.snatchlock.receivers.AdminReceiver
 
 // Central permission state checks, shared by onboarding rows and settings
@@ -73,8 +74,8 @@ class PermRow(
     val action: (PermsFragmentBase) -> Unit,
 )
 
-// Onboarding permission rows as preferences (AOSP-style: framework owns the
-// row look; state = dynamic summary + disabled when granted).
+// Onboarding permission rows as switches (AOSP pattern: toggles start off
+// and flick on when the flow succeeds; granted rows stay on and inactive).
 abstract class PermsFragmentBase : PreferenceFragmentCompat() {
 
     interface Host {
@@ -118,11 +119,15 @@ abstract class PermsFragmentBase : PreferenceFragmentCompat() {
     protected fun refreshRows() {
         val ctx = requireContext()
         for (row in PermChecks.rows(ctx)) {
-            val p = findPreference<Preference>(row.key) ?: continue
+            val p = findPreference<SwitchPreferenceCompat>(row.key) ?: continue
             val ok = row.granted()
-            p.isEnabled = !ok
-            p.summary = if (ok) "${row.rationale} — ${ctx.getString(R.string.chip_granted)}" else row.rationale
-            p.setOnPreferenceClickListener { row.action(this); true }
+            p.isPersistent = false
+            p.isChecked = ok
+            p.isEnabled = !ok // granted rows tick on and stay put
+            p.summary = row.rationale
+            // Flicking launches the grant flow; the switch only turns on when
+            // the state is actually granted (refreshed on resume).
+            p.setOnPreferenceChangeListener { _, _ -> row.action(this); false }
         }
         val status = findPreference<Preference>("onboarding_status")
         if (status != null) {

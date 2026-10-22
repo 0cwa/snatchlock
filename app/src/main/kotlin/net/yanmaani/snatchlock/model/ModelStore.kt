@@ -87,7 +87,7 @@ class ModelStore(private val context: Context) {
     }
 
     fun delete(slug: String) {
-        if (slug in BUILTIN_ASSETS.keys) return // built-ins undeletable
+        if (isBuiltin(slug)) return // built-ins undeletable
         fileFor(slug).delete()
         prefs.edit().apply {
             for (k in prefs.all.keys.filter { it.startsWith("$KEY_PARAM_PREFIX$slug.") }) remove(k)
@@ -95,6 +95,8 @@ class ModelStore(private val context: Context) {
             if (selectedSlug == slug) remove(KEY_SELECTED)
         }.apply()
     }
+
+    fun isBuiltin(slug: String) = slug in BUILTIN_ASSETS.keys
 
     // ---------- selection ----------
 

@@ -2,16 +2,15 @@
     <string name="app_name">SnatchLock</string>
 
     <!-- Main screen -->
-    <string name="main_status_prefix">Status:</string>
-    <string name="main_status_active">active</string>
-    <string name="main_status_inactive">not active (%1$s)</string>
-    <string name="main_status_reason_admin">device admin not enabled</string>
+    <string name="main_hero_protected">Protected</string>
+    <string name="main_hero_inactive">Not active</string>
+    <string name="main_status_reason_admin">Device admin not enabled.</string>
     <string name="main_status_reason_turned_off">protection turned off</string>
     <string name="main_no_accelerometer">The device does not have an accelerometer.</string>
     <string name="main_no_accelerometer_warn_title">Warning</string>
     <string name="main_no_accelerometer_warn_body">This device has no accelerometer, so the app will not do anything. This button is enabled for debugging only.</string>
     <string name="main_warning_permissions">NB! Some permissions are not enabled - the app may silently stop working with no warning.</string>
-    <string name="main_model_prefix">Model:</string>
+    <string name="main_model_line">Model: %1$s</string>
     <string name="main_lock_now">Lock now</string>
     <string name="main_lock_confirm_title">Lock now</string>
     <string name="main_lock_confirm_body">The device will lock now.</string>
@@ -37,7 +36,7 @@
     <string name="admin_enable_hint">Android no longer allows apps to open the admin dialog. Please enable SnatchLock in: Settings → Security &amp; privacy → More security settings → Device admin apps.</string>
     <string name="chip_granted">granted</string>
     <string name="perms_all_granted">All set.</string>
-    <string name="perms_missing_some">Tap a button to grant it. Granted rows are marked below.</string>
+    <string name="perms_missing_some">Flick a switch to grant it. Granted rows tick on.</string>
     <string name="records_state_on">On</string>
     <string name="records_state_off">Off</string>
     <string name="settings_section_detection">Detection</string>
@@ -47,7 +46,7 @@
     <!-- Models -->
     <string name="models_title">Models</string>
     <string name="models_add_new">Add new model…</string>
-    <string name="models_done">Done</string>
+    <string name="models_params_title">Model settings</string>
     <string name="settings_permissions_missing">%1$d not granted yet</string>
     <string name="model_import_invalid_generic">unreadable or invalid Lua</string>
     <string name="models_reset_default">Reset to default model</string>
@@ -55,9 +54,13 @@
     <string name="model_params_reset_confirm_unnamed">Reset all parameters of %1$s to their defaults?</string>
     <string name="model_no_params">This model has no parameters.</string>
     <string name="model_default_badge">Default</string>
-    <string name="model_delete_hint">Select another model before deleting this one.</string>
-    <string name="model_delete">Delete model %1$s</string>
+    <string name="model_delete_confirm">Delete model %1$s?</string>
+    <string name="model_builtin_undeletable">Built-in models cannot be deleted.</string>
     <string name="model_import_invalid_title">Not a valid model file: %1$s</string>
+
+    <!-- Sensor check (debug) -->
+    <string name="sensor_check_title">Sensor check</string>
+    <string name="sensor_check_summary">Live accelerometer values. Yank the phone and compare the peak with the 3 g trigger gate (29.4 m/s²).</string>
 
     <!-- Detection records -->
     <string name="records_title">Save detection records</string>

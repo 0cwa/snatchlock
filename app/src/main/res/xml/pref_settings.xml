@@ -12,6 +12,10 @@
         <Preference
             android:key="settings_models"
             android:title="@string/settings_models" />
+        <Preference
+            android:key="settings_sensor_check"
+            android:title="@string/sensor_check_title"
+            android:summary="@string/sensor_check_summary" />
         <SwitchPreferenceCompat
             android:key="settings_records"
             android:title="@string/records_title"

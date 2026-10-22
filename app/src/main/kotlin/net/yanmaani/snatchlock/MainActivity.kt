@@ -4,15 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
 import net.yanmaani.snatchlock.model.ModelStore
 
-// AOSP-Settings-style shell: toolbar + preference fragment.
+// AOSP-Settings-style shell: toolbar + fragment container.
 open class ToolbarPrefsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,7 +30,13 @@ open class ToolbarPrefsActivity : AppCompatActivity() {
             .commit()
     }
 
-    protected open fun createFragment(): androidx.fragment.app.Fragment = MainFragment()
+    // Toolbar up arrow closes the screen (default impl needs a parent name).
+    override fun onSupportNavigateUp(): Boolean {
+        finish()
+        return true
+    }
+
+    protected open fun createFragment(): Fragment = MainFragment()
     protected open fun titleRes() = R.string.app_name
 
     companion object { const val EXTRA_UP = "up" }
@@ -36,17 +45,29 @@ open class ToolbarPrefsActivity : AppCompatActivity() {
 class MainActivity : ToolbarPrefsActivity() {
     override fun createFragment() = MainFragment()
     override fun titleRes() = R.string.app_name
+
+    // Settings gear as top app bar trailing icon (standard M3 placement).
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.menu_main, menu)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == R.id.menu_settings) {
+            startActivity(Intent(this, SettingsActivity::class.java).putExtra(EXTRA_UP, true))
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
 }
 
-// Status dashboard as a preference screen (AOSP pattern: home screen is also
-// preferences; the framework owns all row styling).
-class MainFragment : PreferenceFragmentCompat() {
+// Main screen, App-info pattern: status hero as plain text, one big action
+// button. Model name is read-only; Models lives inside Settings.
+class MainFragment : Fragment() {
 
-    private val store by lazy { ModelStore(requireContext()) }
-
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        setPreferencesFromResource(R.xml.pref_main, rootKey)
-    }
+    override fun onCreateView(
+        inflater: LayoutInflater, container: ViewGroup?, saved: Bundle?
+    ): View = inflater.inflate(R.layout.fragment_main, container, false)
 
     override fun onStart() {
         super.onStart()
@@ -58,34 +79,30 @@ class MainFragment : PreferenceFragmentCompat() {
         }
         requireContext().startForegroundService(
             Intent(requireContext(), LockService::class.java))
-        refresh()
     }
 
     override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh() {
+        val v = view ?: return
         val ctx = requireContext()
-        findPreference<Preference>("main_status")?.summary = when {
-            !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_status_inactive, ctx.getString(R.string.main_no_accelerometer))
-            !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_inactive, ctx.getString(R.string.main_status_reason_admin))
-            else -> ctx.getString(R.string.main_status_active)
+        val m = try { ModelStore(ctx).load() } catch (_: Exception) { null }
+        v.findViewById<TextView>(R.id.main_hero_title).text = getString(
+            if (PermChecks.hasAccel(ctx) && PermChecks.adminActive(ctx))
+                R.string.main_hero_protected else R.string.main_hero_inactive)
+        v.findViewById<TextView>(R.id.main_hero_sub).text = when {
+            !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_no_accelerometer)
+            !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_reason_admin)
+            else -> ctx.getString(R.string.main_model_line, m?.name ?: "—")
         }
         val warn = !PermChecks.rows(ctx).all { it.granted() }
-        findPreference<Preference>("main_warning")?.isVisible = warn
-        if (warn) {
-            findPreference<Preference>("main_warning")?.setOnPreferenceClickListener {
-                startActivity(Intent(ctx, OnboardingActivity::class.java)); true
-            }
+        val w = v.findViewById<TextView>(R.id.main_warning)
+        w.isVisible = warn
+        w.text = getString(R.string.main_warning_permissions)
+        if (warn) w.setOnClickListener {
+            startActivity(Intent(ctx, OnboardingActivity::class.java))
         }
-        val m = try { store.load() } catch (_: Exception) { null }
-        findPreference<Preference>("main_model")?.summary = m?.name ?: "—"
-        findPreference<Preference>("main_model")?.setOnPreferenceClickListener {
-            startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
-        }
-        findPreference<Preference>("main_lock")?.setOnPreferenceClickListener { confirmLock(); true }
-        findPreference<Preference>("main_settings")?.setOnPreferenceClickListener {
-            startActivity(Intent(ctx, SettingsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
-        }
+        v.findViewById<View>(R.id.main_lock).setOnClickListener { confirmLock() }
     }
 
     private fun confirmLock() {

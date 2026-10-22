@@ -46,6 +46,7 @@ class LockService : Service() {
 
     private var detectorThread: HandlerThread? = null
     @Volatile private var armed = false
+    @Volatile private var sampleCount = 0L
     @Volatile private var pipeline: Pipeline? = null
     private var recordStore: DetectionRecordStore? = null
 
@@ -65,6 +66,8 @@ class LockService : Service() {
             // Handler passed to registerListener), so pipeline mutation stays
             // single-writer without a hand-off queue.
             if (!armed) return
+            sampleCount++
+            if (sampleCount % 500 == 0L) Log.i(TAG, "alive: $sampleCount samples")
             pipeline?.onSample(Sample(
                 event.timestamp / 1_000_000.0,
                 event.values[0].toDouble(),
@@ -151,8 +154,10 @@ class LockService : Service() {
                 recordStore?.record(capturedModel, params, candidate, f, capture)
                 intervene()
             }
-        }
+        }.also { it.debugLog = { s -> Log.i(TAG, s) } }
         detectorThread = HandlerThread("detector").apply { start() }
+        sampleCount = 0
+        Log.i(TAG, "armed: sensor=${accel.name} model=${model.slug} params=$params")
         sensorManager.registerListener(
             sensorListener, accel, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US,
             android.os.Handler(detectorThread!!.looper)
@@ -164,6 +169,7 @@ class LockService : Service() {
     private fun disarm() {
         if (!armed) return
         armed = false
+        Log.i(TAG, "disarmed")
         sensorManager.unregisterListener(sensorListener)
         val pendingWork = pipeline?.onDisarm() ?: true
         if (pendingWork) {

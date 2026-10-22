@@ -5,16 +5,16 @@
     <Preference
         android:key="onboarding_status"
         android:selectable="false" />
-    <Preference
+    <SwitchPreferenceCompat
         android:key="row_notifications"
         android:title="@string/settings_notifications" />
-    <Preference
+    <SwitchPreferenceCompat
         android:key="row_admin"
         android:title="@string/settings_admin" />
-    <Preference
+    <SwitchPreferenceCompat
         android:key="row_battery"
         android:title="@string/settings_battery" />
-    <Preference
+    <SwitchPreferenceCompat
         android:key="row_alarms"
         android:title="@string/settings_alarms" />
     <Preference

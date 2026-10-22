@@ -7,6 +7,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
+import net.yanmaani.snatchlock.model.ModelStore
 
 class SettingsActivity : ToolbarPrefsActivity() {
     override fun createFragment() = SettingsFragment()
@@ -17,6 +18,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.pref_settings, rootKey)
+        preferenceScreen.clearIconSpace()
     }
 
     override fun onResume() {
@@ -34,6 +36,9 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
         findPreference<Preference>("settings_models")?.setOnPreferenceClickListener {
             startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+        }
+        findPreference<Preference>("settings_sensor_check")?.setOnPreferenceClickListener {
+            startActivity(Intent(ctx, SensorCheckActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
         }
         findPreference<Preference>("settings_about")?.setOnPreferenceClickListener {
             AlertDialog.Builder(ctx)
