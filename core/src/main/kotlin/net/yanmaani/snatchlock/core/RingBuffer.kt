@@ -12,8 +12,11 @@ data class Sample(val t: Double, val x: Double, val y: Double, val z: Double) {
 }
 
 // Single-writer time-ordered ring buffer. add() drops non-monotonic events
-// (v1.0 §6) and evicts by time horizon.
-class RingBuffer(private val capacity: Int = 400) {
+// (v1.0 §6) and evicts by time horizon. The count cap is only a runaway
+// guard: real accelerometers often deliver faster than the requested 50 Hz
+// (100–500 Hz is common), so the cap must cover 7 s at high rates, else the
+// buffer becomes count-bound and the pre-window reach-back fails.
+class RingBuffer(private val capacity: Int = 4000) {
     private val q = ArrayDeque<Sample>()
     private var lastT = Double.NEGATIVE_INFINITY
     private var dropped = 0

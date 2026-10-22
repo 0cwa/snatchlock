@@ -59,6 +59,7 @@ class LockService : Service() {
     private var detectorThread: HandlerThread? = null
     @Volatile private var armed = false
     @Volatile private var sampleCount = 0L
+    private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
     private var recordStore: DetectionRecordStore? = null
 
@@ -79,7 +80,12 @@ class LockService : Service() {
             // single-writer without a hand-off queue.
             if (!armed) return
             sampleCount++
-            if (sampleCount % 500 == 0L) Log.i(TAG, "alive: $sampleCount samples")
+            if (sampleCount % 500 == 0L) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val dt = (now - rateWindowStart) / 1000.0
+                rateWindowStart = now
+                Log.i(TAG, "alive: 500 samples in %.2fs (~%.0f Hz)".format(dt, if (dt > 0) 500.0 / dt else 0.0))
+            }
             pipeline?.onSample(Sample(
                 event.timestamp / 1_000_000.0,
                 event.values[0].toDouble(),
@@ -169,6 +175,7 @@ class LockService : Service() {
         }.also { it.debugLog = { s -> Log.i(TAG, s); pushDebug(s) } }
         detectorThread = HandlerThread("detector").apply { start() }
         sampleCount = 0
+        rateWindowStart = android.os.SystemClock.elapsedRealtime()
         Log.i(TAG, "armed: sensor=${accel.name} model=${model.slug} params=$params")
         sensorManager.registerListener(
             sensorListener, accel, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US,
