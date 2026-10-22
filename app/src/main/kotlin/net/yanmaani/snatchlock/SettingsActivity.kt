@@ -3,83 +3,58 @@ package net.yanmaani.snatchlock
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 
-class SettingsActivity : PermsActivityBase() {
+class SettingsActivity : ToolbarPrefsActivity() {
+    override fun createFragment() = SettingsFragment()
+    override fun titleRes() = R.string.settings_title
+}
 
-    private lateinit var recordsStatus: TextView
+class SettingsFragment : PreferenceFragmentCompat() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        statusView = TextView(this)
-        rowsLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val permsButton = Button(this).apply {
-            text = getString(R.string.settings_setup_permissions)
-            setOnClickListener {
-                AlertDialog.Builder(this@SettingsActivity)
-                    .setMessage(getString(R.string.onboarding_permissions_rationale_notifications))
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        startActivity(Intent(this@SettingsActivity, OnboardingActivity::class.java))
-                    }
-                    .show()
-            }
-        }
-        val modelsButton = Button(this).apply {
-            text = getString(R.string.settings_models)
-            setOnClickListener { startActivity(Intent(this@SettingsActivity, ModelsActivity::class.java)) }
-        }
-        val recordsToggle = Button(this).apply {
-            text = getString(R.string.records_title)
-            setOnClickListener {
-                val sp = getSharedPreferences("settings", Context.MODE_PRIVATE)
-                sp.edit().putBoolean("records", !sp.getBoolean("records", false)).apply()
-                refresh()
-            }
-        }
-        recordsStatus = TextView(this)
-        val aboutButton = Button(this).apply {
-            text = getString(R.string.settings_about)
-            setOnClickListener {
-                AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle(R.string.about_title)
-                    .setMessage(getString(R.string.about_body) + "\n\n" + getString(R.string.about_force_stop_note))
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            }
-        }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            addView(sectionLabel(getString(R.string.settings_section_setup)))
-            addView(statusView)
-            addView(permsButton)
-            addView(rowsLayout)
-            addView(sectionLabel(getString(R.string.settings_section_detection)))
-            addView(modelsButton)
-            addView(recordsToggle)
-            addView(recordsStatus)
-            addView(aboutButton)
-        }
-        setContentView(root)
-        applySystemBarsInsets()
-        buildStaticRows()
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        setPreferencesFromResource(R.xml.pref_settings, rootKey)
     }
 
-    private fun sectionLabel(label: String) = TextView(this).apply {
-        setText(label)
-        textSize = 14f
-        setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+    override fun onResume() {
+        super.onResume()
+        refresh()
     }
 
-    override fun onRowsRefreshed(allOk: Boolean) {
-        recordsStatus.text = getString(
-            if (getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false))
-                R.string.records_state_on else R.string.records_state_off)
+    private fun refresh() {
+        val ctx = requireContext()
+        findPreference<Preference>("settings_permissions")?.summary =
+            if (PermChecks.allGranted(ctx)) ctx.getString(R.string.perms_all_granted)
+            else ctx.getString(R.string.settings_permissions_missing, PermChecks.missingCount(ctx))
+        findPreference<Preference>("settings_permissions")?.setOnPreferenceClickListener {
+            startActivity(Intent(ctx, OnboardingActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+        }
+        findPreference<Preference>("settings_models")?.setOnPreferenceClickListener {
+            startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+        }
+        findPreference<Preference>("settings_about")?.setOnPreferenceClickListener {
+            AlertDialog.Builder(ctx)
+                .setTitle(R.string.about_title)
+                .setMessage(ctx.getString(R.string.about_body) + "\n\n" + ctx.getString(R.string.about_force_stop_note))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            true
+        }
+        // Detection records switch: persist to the legacy "settings"/"records"
+        // prefs that LockService reads; suppress framework persistence.
+        val records = findPreference<SwitchPreferenceCompat>("settings_records")
+        if (records != null) {
+            records.isPersistent = false
+            records.isChecked = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("records", false)
+            records.setOnPreferenceChangeListener { _, newValue ->
+                ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                    .putBoolean("records", newValue == true).apply()
+                true
+            }
+        }
     }
-
-
 }

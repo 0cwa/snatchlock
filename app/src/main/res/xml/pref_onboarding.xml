@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rows are filled in programmatically (PermsFragmentBase) because granted
+     state is dynamic. -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <Preference
+        android:key="onboarding_status"
+        android:selectable="false" />
+    <Preference
+        android:key="row_notifications"
+        android:title="@string/settings_notifications" />
+    <Preference
+        android:key="row_admin"
+        android:title="@string/settings_admin" />
+    <Preference
+        android:key="row_battery"
+        android:title="@string/settings_battery" />
+    <Preference
+        android:key="row_alarms"
+        android:title="@string/settings_alarms" />
+    <Preference
+        android:key="onboarding_continue"
+        android:title="@string/onboarding_continue" />
+</PreferenceScreen>

@@ -1,100 +1,144 @@
 package net.yanmaani.snatchlock
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceScreen
+import net.yanmaani.snatchlock.core.LuaEngine
 import net.yanmaani.snatchlock.model.ModelStore
 
-class ModelsActivity : AppCompatActivity() {
+class ModelsActivity : ToolbarPrefsActivity() {
+    override fun createFragment() = ModelsFragment()
+    override fun titleRes() = R.string.models_title
+}
 
-    private lateinit var store: ModelStore
-    private lateinit var listLayout: LinearLayout
-    private lateinit var resetDefault: Button
+// Model management as a dynamically-built preference screen: one row per
+// model (tap = select, long-press = delete), declared params as editable
+// rows for the selected model, plus add/reset/done actions.
+class ModelsFragment : PreferenceFragmentCompat() {
 
+    private val store by lazy { ModelStore(requireContext()) }
     private var lastImportError = ""
 
     private val filePicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> import(uri) }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        store = ModelStore(this)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        resetDefault = Button(this).apply {
-            text = getString(R.string.models_reset_default)
-            setOnClickListener { resetToDefault() }
-        }
-        val addNew = Button(this).apply {
-            text = getString(R.string.models_add_new)
-            setOnClickListener { filePicker.launch(arrayOf("*/*")) }
-        }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            addView(listLayout)
-            addView(addNew)
-            addView(resetDefault)
-        }
-        setContentView(root)
-        applySystemBarsInsets()
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        rebuild()
     }
 
-    override fun onStart() {
-        super.onStart(); refresh()
+    override fun onResume() {
+        super.onResume()
+        rebuild()
     }
 
-    private fun refresh() {
-        listLayout.removeAllViews()
+    private fun rebuild() {
+        val ctx = requireContext()
+        val screen = preferenceManager.createPreferenceScreen(ctx)
         val selected = store.selectedSlug
+
+        val models = PreferenceCategory(ctx)
+        models.title = ctx.getString(R.string.models_title)
+        screen.addPreference(models)
         for (slug in store.listSlugs()) {
             val m = try { withSelection(slug) { store.load() } } catch (_: Exception) { null }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            row.addView(TextView(this).apply {
-                text = m?.name ?: slug
-                textSize = 18f
-                paint.isFakeBoldText = (slug == selected)
-            })
-            row.addView(TextView(this).apply {
-                text = "$slug, ${m?.hash ?: "?"}" + if (slug == ModelStore.DEFAULT_SLUG) "  ·  ${getString(R.string.model_default_badge)}" else ""
-                textSize = 12f
-            })
-            row.setOnClickListener { select(slug) }
-            row.setOnLongClickListener { maybeDelete(slug, selected); true }
-            listLayout.addView(row)
+            val p = Preference(ctx).apply {
+                key = "model_$slug"
+                title = m?.name ?: slug
+                summary = "$slug, ${m?.hash ?: "?"}" +
+                    if (slug == ModelStore.DEFAULT_SLUG) "  ·  ${ctx.getString(R.string.model_default_badge)}" else ""
+                isPersistent = false
+                setOnPreferenceClickListener { select(slug); true }
+            }
+            models.addPreference(p)
         }
-        // per selected model: params + reset
+
+        // Selected model's parameters as editable rows.
         val m = try { store.load() } catch (_: Exception) { null }
-        if (m != null && m.params.isNotEmpty()) {
-            for (p in m.params) {
-                val cur = store.paramsFor(m)[p.slug] ?: p.default
-                listLayout.addView(TextView(this).apply {
-                    text = "${p.name}: $cur\n${p.desc}"
-                    textSize = 14f
-                    setOnClickListener { editParam(m, p) }
-                })
+        if (m != null) {
+            if (m.params.isEmpty()) {
+                val none = Preference(ctx).apply {
+                    key = "no_params"
+                    title = ctx.getString(R.string.model_no_params)
+                    isEnabled = false
+                    isPersistent = false
+                }
+                models.addPreference(none)
+            } else {
+                val params = PreferenceCategory(ctx)
+                params.title = m.name
+                screen.addPreference(params)
+                for (p in m.params) {
+                    val cur = store.paramsFor(m)[p.slug] ?: p.default
+                    params.addPreference(Preference(ctx).apply {
+                        key = "param_${p.slug}"
+                        title = "${p.name}: $cur"
+                        summary = p.desc
+                        isPersistent = false
+                        setOnPreferenceClickListener { editParam(m, p); true }
+                    })
+                }
+                if (store.isNonDefaultParams(m.slug)) {
+                    params.addPreference(Preference(ctx).apply {
+                        key = "params_reset"
+                        title = ctx.getString(R.string.model_params_reset)
+                        isPersistent = false
+                        setOnPreferenceClickListener {
+                            AlertDialog.Builder(ctx)
+                                .setMessage(ctx.getString(R.string.model_params_reset_confirm_unnamed, m.name))
+                                .setPositiveButton(android.R.string.ok) { _, _ ->
+                                    store.resetParams(m.slug); rebuild()
+                                }
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show()
+                            true
+                        }
+                    })
+                }
             }
-            if (store.isNonDefaultParams(m.slug)) {
-                listLayout.addView(Button(this).apply {
-                    text = getString(R.string.model_params_reset)
-                    setOnClickListener { 
-                        AlertDialog.Builder(this@ModelsActivity)
-                            .setMessage(getString(R.string.model_params_reset_confirm_unnamed, m.name))
-                            .setPositiveButton(android.R.string.ok) { _, _ -> store.resetParams(m.slug); refresh() }
-                            .setNegativeButton(android.R.string.cancel, null).show()
-                    }
-                })
-            }
-        } else if (m != null) {
-            listLayout.addView(TextView(this).apply { text = getString(R.string.model_no_params) })
         }
-        resetDefault.visibility = if (selected == ModelStore.DEFAULT_SLUG) View.GONE else View.VISIBLE
+
+        if (selected != ModelStore.DEFAULT_SLUG) {
+            val del = PreferenceCategory(ctx)
+            del.title = ctx.getString(R.string.settings_models)
+            screen.addPreference(del)
+            del.addPreference(Preference(ctx).apply {
+                key = "model_delete"
+                title = ctx.getString(R.string.model_delete, selected)
+                isPersistent = false
+                setOnPreferenceClickListener { maybeDelete(selected, selected); true }
+            })
+        }
+
+        val actions = PreferenceCategory(ctx)
+        screen.addPreference(actions)
+        actions.addPreference(Preference(ctx).apply {
+            key = "models_add"
+            title = ctx.getString(R.string.models_add_new)
+            isPersistent = false
+            setOnPreferenceClickListener { filePicker.launch(arrayOf("*/*")); true }
+        })
+        if (selected != ModelStore.DEFAULT_SLUG) {
+            actions.addPreference(Preference(ctx).apply {
+                key = "models_reset_default"
+                title = ctx.getString(R.string.models_reset_default)
+                isPersistent = false
+                setOnPreferenceClickListener { store.selectedSlug = ModelStore.DEFAULT_SLUG; rebuild(); true }
+            })
+        }
+        actions.addPreference(Preference(ctx).apply {
+            key = "models_done"
+            title = ctx.getString(R.string.models_done)
+            isPersistent = false
+            setOnPreferenceClickListener { requireActivity().finish(); true }
+        })
+
+        preferenceScreen = screen
     }
 
     private fun withSelection(slug: String, block: () -> ModelStore.Loaded): ModelStore.Loaded {
@@ -105,60 +149,51 @@ class ModelsActivity : AppCompatActivity() {
 
     private fun select(slug: String) {
         store.selectedSlug = slug
-        refresh()
+        rebuild()
     }
 
-    private fun maybeDelete(slug: String, selected: String) {
-        if (slug == ModelStore.DEFAULT_SLUG) return
-        if (slug == selected) {
-            AlertDialog.Builder(this)
-                .setMessage(getString(R.string.model_delete_hint))
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
-        }
-        AlertDialog.Builder(this)
+    private fun maybeDelete(slug: String, selected: String): Boolean {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
             .setMessage(slug)
-            .setPositiveButton(getString(android.R.string.ok)) { _, _ -> store.delete(slug); refresh() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> store.delete(slug); rebuild() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+        return true
     }
 
     private fun import(uri: android.net.Uri?) {
         if (uri == null) return
+        lastImportError = ""
         val slug = try { store.import(uri) } catch (e: Exception) { lastImportError = e.message ?: ""; null }
         if (slug == null) {
-            AlertDialog.Builder(this)
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.models_title)
                 .setMessage(getString(R.string.model_import_invalid_title,
-                    (lastImportError.ifEmpty { "unreadable or invalid Lua" })))
+                    lastImportError.ifEmpty { getString(R.string.model_import_invalid_generic) }))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             return
         }
         store.selectedSlug = slug
-        refresh()
+        rebuild()
     }
 
-    private fun editParam(m: ModelStore.Loaded, p: net.yanmaani.snatchlock.core.LuaEngine.ParamDecl) {
-        val input = android.widget.EditText(this).apply {
+    private fun editParam(m: ModelStore.Loaded, p: LuaEngine.ParamDecl) {
+        val input = android.widget.EditText(requireContext()).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText((store.paramsFor(m)[p.slug] ?: p.default).toString())
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(requireContext())
             .setTitle(p.name)
             .setMessage(p.desc)
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val v = input.text.toString().toDoubleOrNull() ?: return@setPositiveButton
                 store.setParam(m.slug, p.slug, v.coerceIn(p.min, p.max))
-                refresh()
+                rebuild()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
-    }
-
-    private fun resetToDefault() {
-        store.selectedSlug = ModelStore.DEFAULT_SLUG
-        refresh()
     }
 }

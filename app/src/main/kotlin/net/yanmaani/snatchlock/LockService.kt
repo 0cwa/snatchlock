@@ -26,8 +26,6 @@ import android.util.Log
 import net.yanmaani.snatchlock.core.Pipeline
 import net.yanmaani.snatchlock.core.Sample
 import net.yanmaani.snatchlock.model.ModelStore
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 class LockService : Service() {
 
@@ -51,9 +49,6 @@ class LockService : Service() {
     @Volatile private var pipeline: Pipeline? = null
     private var recordStore: DetectionRecordStore? = null
 
-    private val queue = ArrayBlockingQueue<Sample>(200)
-    @Volatile private var running = false
-
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -66,15 +61,16 @@ class LockService : Service() {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            // Sensor callbacks arrive on the HandlerThread we register from;
-            // enqueue only, detector loop drains.
-            val s = Sample(
+            // Sensor callbacks already run on the detector HandlerThread (the
+            // Handler passed to registerListener), so pipeline mutation stays
+            // single-writer without a hand-off queue.
+            if (!armed) return
+            pipeline?.onSample(Sample(
                 event.timestamp / 1_000_000.0,
                 event.values[0].toDouble(),
                 event.values[1].toDouble(),
                 event.values[2].toDouble()
-            )
-            queue.offer(s) // drop on overflow: detector stalled, better than OOM
+            ))
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -131,7 +127,6 @@ class LockService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
         disarm()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         super.onDestroy()
@@ -157,14 +152,7 @@ class LockService : Service() {
                 intervene()
             }
         }
-        queue.clear()
-        detectorThread = HandlerThread("detector").apply {
-            start()
-            running = true
-            android.os.Handler(looper).also { h ->
-                h.post { loop(h) }
-            }
-        }
+        detectorThread = HandlerThread("detector").apply { start() }
         sensorManager.registerListener(
             sensorListener, accel, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US,
             android.os.Handler(detectorThread!!.looper)
@@ -176,7 +164,6 @@ class LockService : Service() {
     private fun disarm() {
         if (!armed) return
         armed = false
-        running = false
         sensorManager.unregisterListener(sensorListener)
         val pendingWork = pipeline?.onDisarm() ?: true
         if (pendingWork) {
@@ -185,19 +172,7 @@ class LockService : Service() {
         detectorThread?.quitSafely()
         detectorThread = null
         pipeline = null
-        queue.clear()
         updateNotification()
-    }
-
-    // Detector loop: drains the queue on the detector thread; all pipeline
-    // mutation happens here (single writer, SPEC-v1.1 §B).
-    private fun loop(h: android.os.Handler) {
-        while (running) {
-            val s = try {
-                queue.poll(500, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) { null } ?: continue
-            pipeline?.onSample(s)
-        }
     }
 
     // ---------- intervention (v1.0 §8) ----------

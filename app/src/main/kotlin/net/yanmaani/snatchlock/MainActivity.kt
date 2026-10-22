@@ -1,133 +1,106 @@
 package net.yanmaani.snatchlock
 
-import android.Manifest
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.hardware.SensorManager
-import android.hardware.Sensor
-import net.yanmaani.snatchlock.receivers.AdminReceiver
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
-import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
 import net.yanmaani.snatchlock.model.ModelStore
 
-class MainActivity : AppCompatActivity() {
-
-    private lateinit var store: ModelStore
-    private lateinit var statusView: TextView
-    private lateinit var modelView: TextView
-    private lateinit var warnView: TextView
-    private lateinit var lockButton: Button
-
-    private val notifPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
-
+// AOSP-Settings-style shell: toolbar + preference fragment.
+open class ToolbarPrefsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = ModelStore(this)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        statusView = TextView(this)
-        modelView = TextView(this)
-        warnView = TextView(this)
-        lockButton = Button(this).apply { text = getString(R.string.main_lock_now) }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            addView(statusView)
-            addView(modelView)
-            addView(warnView)
-            addView(lockButton, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = pad })
+        setContentView(R.layout.activity_prefs)
+        setSupportActionBar(findViewById(R.id.toolbar))
+        supportActionBar?.title = getString(titleRes())
+        if (intent.getBooleanExtra(EXTRA_UP, false)) {
+            supportActionBar?.setDisplayHomeAsUpEnabled(true)
         }
-        setContentView(root)
-        applySystemBarsInsets()
-        warnView.setTextColor(0xFFFF8800.toInt())
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.container, createFragment())
+            .commit()
+    }
 
-        lockButton.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.main_lock_confirm_title)
-                .setMessage(R.string.main_lock_confirm_body)
-                .setPositiveButton(R.string.main_lock_now) { _, _ -> doTestLock() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        }
+    protected open fun createFragment(): androidx.fragment.app.Fragment = MainFragment()
+    protected open fun titleRes() = R.string.app_name
+
+    companion object { const val EXTRA_UP = "up" }
+}
+
+class MainActivity : ToolbarPrefsActivity() {
+    override fun createFragment() = MainFragment()
+    override fun titleRes() = R.string.app_name
+}
+
+// Status dashboard as a preference screen (AOSP pattern: home screen is also
+// preferences; the framework owns all row styling).
+class MainFragment : PreferenceFragmentCompat() {
+
+    private val store by lazy { ModelStore(requireContext()) }
+
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        setPreferencesFromResource(R.xml.pref_main, rootKey)
     }
 
     override fun onStart() {
         super.onStart()
-        // first launch: onboarding; skip when marked done
-        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("onboarded", false)) {
-            startActivity(Intent(this, OnboardingActivity::class.java))
-            finish()
+            startActivity(Intent(requireContext(), OnboardingActivity::class.java))
+            requireActivity().finish()
             return
         }
+        requireContext().startForegroundService(
+            Intent(requireContext(), LockService::class.java))
         refresh()
-        startForegroundService(Intent(this, LockService::class.java))
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(R.string.menu_settings)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        startActivity(Intent(this, SettingsActivity::class.java))
-        return true
-    }
-
-    private fun status(): Triple<String, Boolean, Boolean> {
-        // (status text, hasAccel, permsMissing)
-        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val hasAccel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
-        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val adminOk = dpm.isAdminActive(ComponentName(this, AdminReceiver::class.java))
-        val notifOk = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
-        val alarmsOk = if (Build.VERSION.SDK_INT >= 31) {
-            (getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).canScheduleExactAlarms()
-        } else true
-        val text = when {
-            !hasAccel -> getString(R.string.main_status_inactive, getString(R.string.main_no_accelerometer))
-            !adminOk -> getString(R.string.main_status_inactive, getString(R.string.main_status_reason_admin))
-            else -> getString(R.string.main_status_active)
-        }
-        val warn = !notifOk || !batteryOk || !alarmsOk
-        return Triple(text, hasAccel, warn)
-    }
+    override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh() {
-        val (text, hasAccel, warn) = status()
-        statusView.text = getString(R.string.main_status_prefix) + " " + text
+        val ctx = requireContext()
+        findPreference<Preference>("main_status")?.summary = when {
+            !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_status_inactive, ctx.getString(R.string.main_no_accelerometer))
+            !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_inactive, ctx.getString(R.string.main_status_reason_admin))
+            else -> ctx.getString(R.string.main_status_active)
+        }
+        val warn = !PermChecks.rows(ctx).all { it.granted() }
+        findPreference<Preference>("main_warning")?.isVisible = warn
+        if (warn) {
+            findPreference<Preference>("main_warning")?.setOnPreferenceClickListener {
+                startActivity(Intent(ctx, OnboardingActivity::class.java)); true
+            }
+        }
         val m = try { store.load() } catch (_: Exception) { null }
-        modelView.text = getString(R.string.main_model_prefix) + " " + (m?.name ?: "?")
-        warnView.text = if (warn) getString(R.string.main_warning_permissions) else ""
-        warnView.visibility = if (warn) android.view.View.VISIBLE else android.view.View.GONE
-        lockButton.isEnabled = hasAccel || lockButton.isEnabled // per §C.2: clickable but warns on accel-less devices
+        findPreference<Preference>("main_model")?.summary = m?.name ?: "—"
+        findPreference<Preference>("main_model")?.setOnPreferenceClickListener {
+            startActivity(Intent(ctx, ModelsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+        }
+        findPreference<Preference>("main_lock")?.setOnPreferenceClickListener { confirmLock(); true }
+        findPreference<Preference>("main_settings")?.setOnPreferenceClickListener {
+            startActivity(Intent(ctx, SettingsActivity::class.java).putExtra(ToolbarPrefsActivity.EXTRA_UP, true)); true
+        }
+    }
+
+    private fun confirmLock() {
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.main_lock_confirm_title)
+            .setMessage(R.string.main_lock_confirm_body)
+            .setPositiveButton(R.string.main_lock_now) { _, _ -> doTestLock() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun doTestLock() {
-        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        if (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) {
-            AlertDialog.Builder(this)
+        if (!PermChecks.hasAccel(requireContext())) {
+            // accel-less device: allowed for debugging, but warn first (§C.2)
+            AlertDialog.Builder(requireContext())
                 .setTitle(R.string.main_no_accelerometer_warn_title)
                 .setMessage(R.string.main_no_accelerometer_warn_body)
                 .setPositiveButton(android.R.string.ok) { _, _ -> realLock() }
@@ -138,12 +111,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun realLock() {
-        startForegroundService(Intent(this, LockService::class.java).apply { action = LockService.ACTION_TEST_LOCK })
+        requireContext().startForegroundService(
+            Intent(requireContext(), LockService::class.java).apply { action = LockService.ACTION_TEST_LOCK })
         // failure reasons surface as a toast from the service; screen locks on success
-    }
-
-    companion object {
-        // Launch helpers used by onboarding/settings to re-check state.
-        fun start(ctx: Context) = ctx.startActivity(Intent(ctx, MainActivity::class.java))
     }
 }

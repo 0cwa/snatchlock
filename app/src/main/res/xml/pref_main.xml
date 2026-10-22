@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <Preference
+        android:key="main_status"
+        android:selectable="false" />
+    <Preference
+        android:key="main_warning"
+        android:title="@string/main_warning_permissions"
+        android:icon="@android:drawable/ic_dialog_alert" />
+    <Preference
+        android:key="main_model"
+        android:title="@string/main_model_prefix" />
+    <Preference
+        android:key="main_lock"
+        android:title="@string/main_lock_now" />
+    <Preference
+        android:key="main_settings"
+        android:title="@string/settings_title" />
+</PreferenceScreen>
