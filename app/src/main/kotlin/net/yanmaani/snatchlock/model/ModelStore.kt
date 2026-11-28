@@ -87,35 +87,15 @@ class ModelStore(private val context: Context) {
                     output.write(buffer, 0, n)
                 }
             } }
-            return store(tmp)
-        } finally { cancellation.clear(); tmp.delete() }
-    }
-
-    @Throws(LuaModelException::class)
-    fun store(file: File): String {
-        val staged = File.createTempFile("model", ".tmp", dir)
-        try {
-            file.inputStream().use { input -> staged.outputStream().use { output ->
-                val buffer = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Import cancelled")
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    if (total > MAX_BYTES) throw LuaModelException("Model exceeds size limit")
-                    output.write(buffer, 0, n)
-                }
-            } }
-            val source = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(staged.readBytes())).toString()
+            val source = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(tmp.readBytes())).toString()
             val loaded = engine.load(source, "import")
             engine.smokeEvaluation(loaded)
             val dest = fileFor(loaded.slug)
             if (dest.exists()) throw LuaModelException("slug already in use: ${loaded.slug}")
             if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Import cancelled")
-            if (!staged.renameTo(dest)) throw java.io.IOException("Could not install model")
+            if (!tmp.renameTo(dest)) throw java.io.IOException("Could not install model")
             return loaded.slug
-        } finally { staged.delete() }
+        } finally { cancellation.clear(); tmp.delete() }
     }
 
     fun fileFor(slug: String): File {
@@ -197,13 +177,15 @@ class ModelStore(private val context: Context) {
     data class SelectedModel(val model: Loaded, val fallbackReason: String?)
 
     // Never changes the stored selection; callers can report the fallback to the user.
-    fun loadSelected(): SelectedModel {
-        val selected = selectedSlug
+    fun loadSelected(
+        selected: String = selectedSlug,
+        resolve: (String) -> Loaded = { load(slug = it) },
+    ): SelectedModel {
         return try {
-            SelectedModel(load(slug = selected), null)
+            SelectedModel(resolve(selected), null)
         } catch (e: Exception) {
             if (selected == DEFAULT_SLUG) throw e
-            SelectedModel(load(slug = DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
+            SelectedModel(resolve(DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
         }
     }
 

@@ -35,9 +35,9 @@ class LuaEngineTest {
     }
 
     @Test
-    fun replacementAssetLoadsWhenPresent() {
+    fun replacementAssetLoads() {
         val asset = File("../snatchlock_baseline.lua")
-        if (!asset.exists()) return
+        assertTrue(asset.isFile, "Baseline model asset is missing")
         val model = LuaEngine.create().load(asset.readText(), "baseline")
         assertEquals("snatchlock-baseline", model.slug)
         assertEquals("Experimental baseline", model.name)

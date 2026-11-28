@@ -55,7 +55,7 @@ class SensorCheckFragment : Fragment() {
                 sqrt(last[0]*last[0] + last[1]*last[1] + last[2]*last[2].toDouble()).toFloat(),
                 peak, peak / 9.81, samples))
             sb.append("\n\nservice: ")
-                .append(if (LockService.armedNow) "armed" else "NOT armed")
+                .append(if (LockService.detectorStatus.armed) "armed" else "NOT armed")
                 .append("\npipeline log:\n")
             for (line in LockService.debugSnapshot()) sb.append(line).append('\n')
             text?.text = sb.toString()
