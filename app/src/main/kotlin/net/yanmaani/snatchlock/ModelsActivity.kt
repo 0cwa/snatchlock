@@ -25,13 +25,16 @@ class ModelsActivity : ToolbarPrefsActivity() {
 class ModelsFragment : PreferenceFragmentCompat() {
 
     private val store by lazy { ModelStore(requireContext()) }
-    private var lastImportError = ""
+    private val modelExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var generation = 0
+    private var importCancellation: ModelStore.ImportCancellation? = null
+    private data class Row(val slug: String, val model: ModelStore.Loaded?)
 
     private val filePicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> import(uri) }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        rebuild()
+        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
     }
 
     override fun onResume() {
@@ -40,15 +43,32 @@ class ModelsFragment : PreferenceFragmentCompat() {
     }
 
     private fun rebuild() {
+        val request = ++generation
+        val context = requireContext().applicationContext
+        modelExecutor.execute {
+            val local = ModelStore(context)
+            val result = runCatching {
+                val selected = local.selectedSlug
+                val rows = local.listSlugs().map { slug ->
+                    Row(slug, try { local.load(slug = slug) } catch (_: Exception) { null })
+                }
+                Triple(selected, rows, runCatching { local.loadSelected() })
+            }
+            activity?.runOnUiThread {
+                if (!isAdded || request != generation) return@runOnUiThread
+                result.onSuccess { (selected, rows, effective) -> render(selected, rows, effective) }
+                    .onFailure { Toast.makeText(requireContext(), it.message ?: "Could not load models", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun render(selected: String, rows: List<Row>, effective: Result<ModelStore.SelectedModel>) {
         val ctx = requireContext()
         val screen = preferenceManager.createPreferenceScreen(ctx)
-        val selected = store.selectedSlug
-
         val models = PreferenceCategory(ctx)
         models.title = ctx.getString(R.string.models_title)
         screen.addPreference(models)
-        for (slug in store.listSlugs()) {
-            val m = try { withSelection(slug) { store.load() } } catch (_: Exception) { null }
+        for ((slug, m) in rows) {
             models.addPreference(RadioPreference(ctx).apply {
                 key = "model_$slug"
                 title = m?.name ?: slug
@@ -82,7 +102,15 @@ class ModelsFragment : PreferenceFragmentCompat() {
         })
 
         // Selected model's parameters live in a subpage (no layout shift).
-        val m = try { store.load() } catch (_: Exception) { null }
+        val selectedModel = effective.getOrNull()
+        val failure = selectedModel?.fallbackReason ?: effective.exceptionOrNull()?.message
+        if (failure != null) screen.addPreference(Preference(ctx).apply {
+            title = "Model unavailable"
+            summary = if (selectedModel != null) "$failure. Using ${selectedModel.model.name}." else failure
+            isSelectable = false
+            isPersistent = false
+        })
+        val m = selectedModel?.model
         if (m != null && m.params.isNotEmpty()) {
             screen.addPreference(Preference(ctx).apply {
                 key = "model_params"
@@ -119,15 +147,23 @@ class ModelsFragment : PreferenceFragmentCompat() {
         screen.clearIconSpace()
     }
 
-    private fun withSelection(slug: String, block: () -> ModelStore.Loaded): ModelStore.Loaded {
-        val prev = store.selectedSlug
-        store.selectedSlug = slug
-        return try { block() } finally { store.selectedSlug = prev }
-    }
-
     private fun select(slug: String) {
-        store.selectedSlug = slug
-        rebuild()
+        val context = requireContext().applicationContext
+        val request = ++generation
+        modelExecutor.execute {
+            val result = runCatching { ModelStore(context).load(slug = slug) }
+            activity?.runOnUiThread {
+                if (!isAdded || request != generation) return@runOnUiThread
+                val error = result.exceptionOrNull()
+                if (error != null) {
+                    Toast.makeText(requireContext(), error.message ?: "Invalid model", Toast.LENGTH_LONG).show()
+                } else {
+                    store.selectedSlug = slug
+                    requireContext().startService(Intent(requireContext(), LockService::class.java).setAction(LockService.ACTION_REARM))
+                    rebuild()
+                }
+            }
+        }
     }
 
     private fun maybeDelete(slug: String): Boolean {
@@ -144,18 +180,32 @@ class ModelsFragment : PreferenceFragmentCompat() {
     }
 
     private fun import(uri: android.net.Uri?) {
-        if (uri == null) return
-        lastImportError = ""
-        val slug = try { store.import(uri) } catch (e: Exception) { lastImportError = e.message ?: ""; null }
-        if (slug == null) {
-            AlertDialog.Builder(requireContext())
-                .setTitle(R.string.model_import_invalid_title)
-                .setMessage(lastImportError.ifEmpty { getString(R.string.model_import_invalid_generic) })
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
+        if (uri == null || importThread?.isAlive == true) return
+        val context = requireContext().applicationContext
+        val cancellation = ModelStore.ImportCancellation()
+        importCancellation = cancellation
+        val task = Thread {
+            val result = runCatching { ModelStore(context).import(uri, cancellation) }
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                val slug = result.getOrNull()
+                if (slug == null) {
+                    AlertDialog.Builder(requireContext()).setTitle(R.string.model_import_invalid_title)
+                        .setMessage(result.exceptionOrNull()?.message ?: getString(R.string.model_import_invalid_generic))
+                        .setPositiveButton(android.R.string.ok, null).show()
+                } else select(slug)
+            }
         }
-        store.selectedSlug = slug
-        rebuild()
+        importThread = task
+        task.start()
+    }
+
+    private var importThread: Thread? = null
+    override fun onDestroy() {
+        generation++
+        modelExecutor.shutdownNow()
+        importThread?.interrupt()
+        importCancellation?.let { cancellation -> Thread { runCatching { cancellation.cancel() } }.start() }
+        super.onDestroy()
     }
 }

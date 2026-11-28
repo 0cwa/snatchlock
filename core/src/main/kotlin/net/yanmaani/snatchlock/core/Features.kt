@@ -17,7 +17,7 @@ fun quantile(sorted: DoubleArray, q: Double): Double {
 // index range [from, until). Returns unprefixed names; caller adds PRE./POST.
 object Features {
     const val RANGE_FLOOR = 1e-6
-    const val ARC_STRIDE = 20
+    const val ARC_STRIDE = 5
 
     fun extract(g: Resampler, from: Int, until: Int): Map<String, Double> {
         val n = until - from
@@ -123,7 +123,7 @@ object Features {
         val q75 = quantile(devs, 0.75)
         val q94 = quantile(devs, 0.94)
 
-        // arc: mean angle between consecutive vectors on the 20:1-downsampled
+        // arc: mean angle between consecutive vectors on the 5:1-downsampled
         // window; degrees; NaN terms -> 0.
         var arcSum = 0.0; var arcN = 0
         var i = from

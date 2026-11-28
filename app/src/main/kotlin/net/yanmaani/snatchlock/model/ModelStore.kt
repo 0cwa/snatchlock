@@ -12,11 +12,10 @@ import java.security.MessageDigest
 class ModelStore(private val context: Context) {
 
     companion object {
-        const val DEFAULT_SLUG = "google-20250206"
-        private val BUILTIN_ASSETS = mapOf(
-            "google-20250206" to "google_20250206.lua",
-            "google-20240820" to "google_20240820.lua",
-        )
+        const val DEFAULT_SLUG = "snatchlock-baseline"
+        private val BUILTIN_ASSETS = mapOf(DEFAULT_SLUG to "snatchlock_baseline.lua")
+        private val RETIRED = setOf("google-20250206", "google-20240820")
+        private const val MAX_BYTES = 1024 * 1024
         private const val PREFS = "models"
         private const val KEY_SELECTED = "selected"
         private const val KEY_PARAM_PREFIX = "param:"
@@ -31,57 +30,101 @@ class ModelStore(private val context: Context) {
     // ---------- file management ----------
 
     fun ensureBuiltins() {
-        if (prefs.getBoolean(KEY_BUILTINS_COPIED, false)) return
         for ((slug, asset) in BUILTIN_ASSETS) {
+            val bytes = context.assets.open(asset).use { it.readBytes() }
             val out = fileFor(slug)
-            if (!out.exists()) {
-                context.assets.open(asset).use { i ->
-                    out.outputStream().use { o -> i.copyTo(o) }
-                }
+            if (!out.exists() || !out.readBytes().contentEquals(bytes)) {
+                val tmp = File.createTempFile("builtin", ".tmp", dir)
+                try {
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(out)) throw java.io.IOException("Could not install bundled model")
+                } finally { tmp.delete() }
             }
         }
-        prefs.edit().putBoolean(KEY_BUILTINS_COPIED, true).apply()
     }
 
-    // SAF import: copy source into app storage, validate; returns slug or null.
-    fun import(uri: android.net.Uri): String? {
-        val bytes = try {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        } catch (_: Exception) {
-            return null
+    class ImportCancellation {
+        private val signal = android.os.CancellationSignal()
+        private val stream = java.util.concurrent.atomic.AtomicReference<java.io.InputStream?>()
+        fun cancel() {
+            signal.cancel()
+            stream.getAndSet(null)?.close()
         }
-        val tmp = File.createTempFile("import", ".lua", context.cacheDir)
+        internal fun open(context: Context, uri: android.net.Uri): java.io.InputStream {
+            val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r", signal)
+                ?: throw java.io.IOException("Cannot open document")
+            val input = descriptor.createInputStream()
+            stream.set(input)
+            if (signal.isCanceled) {
+                stream.getAndSet(null)?.close()
+                throw java.io.InterruptedIOException("Import cancelled")
+            }
+            return input
+        }
+        internal fun clear() { stream.set(null) }
+    }
+
+    // Cancellation requests provider cancellation and closes any open stream.
+    fun import(uri: android.net.Uri, cancellation: ImportCancellation = ImportCancellation()): String? {
+        val tmp = File.createTempFile("import", ".tmp", dir)
         try {
-            tmp.writeBytes(bytes)
+            val input = cancellation.open(context, uri)
+            input.use { source -> tmp.outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Import cancelled")
+                    val n = source.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_BYTES) throw LuaModelException("Model exceeds size limit")
+                    output.write(buffer, 0, n)
+                }
+            } }
             return store(tmp)
-        } catch (e: LuaModelException) {
-            throw e // conflict/validation reasons reach the UI
-        } catch (_: Exception) {
-            return null
-        } finally {
-            tmp.delete()
-        }
+        } finally { cancellation.clear(); tmp.delete() }
     }
 
-    // Internal: validate + store a file. Throws with the validation reason.
     @Throws(LuaModelException::class)
     fun store(file: File): String {
-        val loaded = engine.load(file.readText(), "import")
-        engine.smokeEvaluation(loaded) // never fatal; see engine doc
-        val dest = File(dir, "${loaded.slug}.lua")
-        if (dest.exists() && dest.canonicalFile != file.canonicalFile) {
-            throw LuaModelException("slug already in use: ${loaded.slug}")
-        }
-        file.copyTo(dest, overwrite = false)
-        return loaded.slug
+        val staged = File.createTempFile("model", ".tmp", dir)
+        try {
+            file.inputStream().use { input -> staged.outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Import cancelled")
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_BYTES) throw LuaModelException("Model exceeds size limit")
+                    output.write(buffer, 0, n)
+                }
+            } }
+            val source = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(staged.readBytes())).toString()
+            val loaded = engine.load(source, "import")
+            engine.smokeEvaluation(loaded)
+            val dest = fileFor(loaded.slug)
+            if (dest.exists()) throw LuaModelException("slug already in use: ${loaded.slug}")
+            if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Import cancelled")
+            if (!staged.renameTo(dest)) throw java.io.IOException("Could not install model")
+            return loaded.slug
+        } finally { staged.delete() }
     }
 
-    fun fileFor(slug: String): File = File(dir, "$slug.lua")
+    fun fileFor(slug: String): File {
+        require(LuaEngine.validSlug(slug)) { "Invalid model slug" }
+        val root = dir.canonicalFile
+        val file = File(root, "$slug.lua").canonicalFile
+        require(file.parentFile == root) { "Invalid model path" }
+        return file
+    }
 
     fun listSlugs(): List<String> {
         ensureBuiltins()
         return dir.listFiles { f -> f.name.endsWith(".lua") }
             ?.map { it.name.removeSuffix(".lua") }
+            ?.filter { LuaEngine.validSlug(it) && it !in RETIRED }
             ?.sorted()
             ?: emptyList()
     }
@@ -101,7 +144,7 @@ class ModelStore(private val context: Context) {
     // ---------- selection ----------
 
     var selectedSlug: String
-        get() = prefs.getString(KEY_SELECTED, null) ?: DEFAULT_SLUG
+        get() = (prefs.getString(KEY_SELECTED, null) ?: DEFAULT_SLUG).let { if (it in RETIRED || !LuaEngine.validSlug(it)) DEFAULT_SLUG else it }
         set(v) = prefs.edit().putString(KEY_SELECTED, v).apply()
 
     // ---------- metadata + evaluation ----------
@@ -120,17 +163,16 @@ class ModelStore(private val context: Context) {
     class InvalidModel(reason: String) : Exception(reason)
 
     @Throws(InvalidModel::class)
-    fun load(t: net.yanmaani.snatchlock.core.LuaEngine = engine): Loaded {
+    fun load(t: net.yanmaani.snatchlock.core.LuaEngine = engine, slug: String = selectedSlug): Loaded {
         ensureBuiltins()
-        val slug = selectedSlug
         val f = fileFor(slug)
         if (!f.exists()) {
             if (slug != DEFAULT_SLUG) {
-                selectedSlug = DEFAULT_SLUG // custom model file vanished
-                return load()               // single retry; default must exist
+                throw InvalidModel("selected model file missing: $slug")
             }
             throw InvalidModel("default model file missing") // broken install
         }
+        if (f.length() > MAX_BYTES) throw InvalidModel("model exceeds size limit")
         val bytes = f.readBytes()
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
             .take(4).joinToString("") { "%02x".format(it) }
@@ -142,21 +184,29 @@ class ModelStore(private val context: Context) {
         } catch (e: Exception) {
             throw InvalidModel("Lua parse/execution error: ${e.message?.take(120)}")
         }
+        if (model.slug != slug) throw InvalidModel("model slug does not match file")
         return Loaded(model.slug, model.name, model.params, hash, model)
+    }
+
+    data class SelectedModel(val model: Loaded, val fallbackReason: String?)
+
+    // Never changes the stored selection; callers can report the fallback to the user.
+    fun loadSelected(): SelectedModel {
+        val selected = selectedSlug
+        return try {
+            SelectedModel(load(slug = selected), null)
+        } catch (e: Exception) {
+            if (selected == DEFAULT_SLUG) throw e
+            SelectedModel(load(slug = DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
+        }
     }
 
     // Per-model parameter storage: declared defaults overridden by saved values.
     fun paramsFor(m: Loaded): Map<String, Double> {
         val out = HashMap<String, Double>()
-        for (p in m.params) out[p.slug] = p.default
-        for (k in prefs.all.keys) {
-            if (!k.startsWith(KEY_PARAM_PREFIX)) continue
-            val rest = k.removePrefix(KEY_PARAM_PREFIX)          // "<model>.<param>"
-            val model = rest.substringBefore('.'); val param = rest.substringAfter('.')
-            if (model == m.slug) {
-                val v = prefs.getFloat(k, Float.NaN)
-                if (!v.isNaN()) out[param] = v.toDouble()
-            }
+        for (p in m.params) {
+            val v = prefs.getFloat("$KEY_PARAM_PREFIX${m.slug}.${p.slug}", Float.NaN).toDouble()
+            out[p.slug] = if (v.isFinite() && v in p.min..p.max) v else p.default
         }
         return out
     }
