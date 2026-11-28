@@ -107,6 +107,70 @@ class CoreTest {
     }
 
     @Test
+    fun arcUsesWindowLocalInterpolatedGridAndStopsAtBounds() {
+        val rs = Resampler()
+        // A changing rotation rate makes starting at the first grid point
+        // observably different from sampling the actual window boundary.
+        var t = 0.0
+        repeat(501) {
+            val phase = 2.0 * Math.PI * (1.5 * t / 1000.0 + 2.0 * (t / 1000.0) * (t / 1000.0))
+            rs.add(Sample(t, 9.81 * kotlin.math.cos(phase), 0.0, 9.81 * kotlin.math.sin(phase)))
+            t += 10.0
+        }
+        val from = rs.firstIndexAtOrAfter(103.0)
+        val until = rs.firstIndexAtOrAfter(903.0)
+        val f = Features.extract(rs, from, until, 103.0, 903.0)
+
+        // Reproduce the former implementation: start at `from`, then advance
+        // five 10 ms grid indices at a time.
+        var oldSum = 0.0
+        var oldN = 0
+        var i = from
+        while (i + 5 < until) {
+            val dot = (rs.x(i) * rs.x(i + 5) + rs.z(i) * rs.z(i + 5)) /
+                (kotlin.math.hypot(rs.x(i), rs.z(i)) * kotlin.math.hypot(rs.x(i + 5), rs.z(i + 5)))
+            oldSum += Math.toDegrees(kotlin.math.acos(dot.coerceIn(-1.0, 1.0)))
+            oldN++
+            i += 5
+        }
+        val oldFiveIndexStride = oldSum / oldN
+        assertTrue(kotlin.math.abs(f["arc"]!! - oldFiveIndexStride) > 0.1,
+            "window-local=${f["arc"]}, old 5-index=$oldFiveIndexStride")
+    }
+
+    @Test
+    fun arcCountsUndefinedZeroMagnitudeAnglesAsZero() {
+        val rs = Resampler()
+        rs.add(Sample(0.0, 0.0, 0.0, 0.0))
+        rs.add(Sample(60.0, 0.0, 0.0, 0.0))
+        rs.add(Sample(110.0, 1.0, 0.0, 0.0))
+        rs.add(Sample(160.0, 0.0, 1.0, 0.0))
+        val f = Features.extract(rs, 0, rs.size, 10.0, 160.0)
+        // 10→60ms and 60→110ms contribute 0°; 110→160ms contributes 90°.
+        assertEquals(30.0, f["arc"]!!, 1e-9)
+    }
+
+    @Test
+    fun arcPreservesSmallNonzeroVectors() {
+        val rs = Resampler()
+        rs.add(Sample(0.0, 1e-9, 0.0, 0.0))
+        rs.add(Sample(100.0, 0.0, 1e-9, 0.0))
+        val f = Features.extract(rs, 0, rs.size, 20.0, 70.0)
+        assertEquals(Math.toDegrees(kotlin.math.atan2(0.7, 0.3) - kotlin.math.atan2(0.2, 0.8)), f["arc"]!!, 1e-9)
+    }
+
+    @Test
+    fun arcGridStartsAtActualWindowBoundary() {
+        val rs = Resampler()
+        rs.add(Sample(0.0, 1.0, 0.0, 0.0))
+        rs.add(Sample(100.0, 0.0, 1.0, 0.0))
+        val f = Features.extract(rs, 0, rs.size, 13.0, 63.0)
+        // Compare interpolation at the actual edges (13, 63), not grid points (10, 60).
+        val expected = Math.toDegrees(kotlin.math.atan2(0.63, 0.37) - kotlin.math.atan2(0.13, 0.87))
+        assertEquals(expected, f["arc"]!!, 1e-9)
+    }
+
+    @Test
     fun featuresJerkAndDiffs() {
         // Step 9.8->19.8 at raw t=1000, raw at 50 Hz (0..2000 ms).
         // The 10 ms grid transits over two points: 9.8 -> 14.8 -> 19.8.

@@ -177,8 +177,12 @@ class Pipeline(
             verdict(false, c, emptyMap()); return
         }
 
-        val pre = Features.extract(res, preFrom, preFrom + preN)
-        val post = Features.extract(res, postFrom, postFrom + postN)
+        val preStart = t - PipelineConfig.PRE_START_MS
+        val preEnd = t - PipelineConfig.PRE_END_MS
+        val postStart = t - PipelineConfig.POST_START_MS
+        val postEnd = t + PipelineConfig.POST_END_MS
+        val pre = Features.extract(res, preFrom, preFrom + preN, preStart, preEnd)
+        val post = Features.extract(res, postFrom, postFrom + postN, postStart, postEnd)
         val f = HashMap<String, Double>()
         for ((k, v) in pre) f["PRE.$k"] = v
         for ((k, v) in post) f["POST.$k"] = v
