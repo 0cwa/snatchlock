@@ -507,95 +507,10 @@ Implementation-internal feature indexing is free — any consistent order works
 as long as both models consume the same vector. The spec-level contract is
 the NAMES, not positions.
 
-#### 7.4 Stage 4 — box classifier, model ID 20240820 [REF]
+#### 7.4–7.5 Historical classifiers
 
-(The reference shipped two model IDs concurrently — 20240820 and 20250206 —
-where 20250206 selects a separate tree-based class; this spec fully describes
-only the model described here.
-
-Implementations should refer to this model as `google-20240820` or "Box (Google Play)".
-
-Verdict = SNATCH iff ALL of the following hold (closed intervals). Named
-features are the PRE/POST window features from §7.3 plus the peak-derived
-scalars from §7.1; the reference implementation's index layout is an internal
-array detail and is NOT part of this specification.
-
-```
-PRE   max       ∈ [9.82, 19]
-      RMS       ∈ [9.5,  11]
-      rangeNorm ∈ [0.25, 6]
-      meanY     ∈ [−2,   9.85]
-      meanZ     ∈ [−5,   9.5]
-      meanJerk  ∈ [0.02, 0.6]
-      maxJerk   ∈ [0.007,0.7]
-      PCA2var   ∈ [0.006,18]
-      Q44       ∈ [0.07, 4]
-      Q75       ∈ [0.1,  5]
-      Q94       ∈ [0.15, 8]
-      qRatio94  ∈ [1.2,  8]
-      qRatio75  ∈ [1.0,  2.6]
-      arc       ∈ [0.5,  18]
-
-POST  max       ∈ [22,   250]
-      RMS       ∈ [10.5, 65]
-      rangeNorm ∈ [2,    12]
-      meanY     ∈ [−10,  28]
-      meanZ     ∈ [−9,   18]
-      meanJerk  ∈ [0.5,  9]
-      maxJerk   ∈ [0.5,  25]
-      PCA2var   ∈ [15,   1300]
-      Q44       ∈ [2.5,  35]
-      Q75       ∈ [3,    40]
-      Q94       ∈ [8,    80]
-      qRatio94  ∈ [1.3,  15]
-      qRatio75  ∈ [1.1,  4]
-      arc       ∈ [14,   80]
-
-DIFF  ΔRMS       ∈ [6, 350]
-```
-
-(Additionally: the four peak-derived scalars from §7.1 — peak magnitude
-bucket (§7.3) and the three peak derivatives — are consumed by the 
-tree model of §7.5 only; this classifier does not use them. Implement both;
-ship with that model as the default and this one behind a setting
-— rationale at the end of §7.5.)
-
-Interpretation: PRE ≈ 2 s of quiet in-hand stillness before the yank;
-POST ≈ 2 s of sustained violent locomotion-like motion. This structure is
-what rejects drops
-(single impulse, no sustained post-RMS) and normal walking-with-phone.
-
-#### 7.5 Tree model (model ID 20250206)
-
-A decision tree over the named feature vector (§7.3 names plus the ΔRMS and
-the four peak-derived scalars). The complete tree is given in
-`decision_tree_compact.txt` alongside this specification — a plain-language
-list of acceptance rules. That file is self-contained: it defines its
-comparison convention and all features by name in its header.
-
-Implementations should refer to this model as `google-20250206` or "Tree (Google Play)".
-
-Implementation contract:
-- Semantics: default verdict is REJECT; ACCEPT iff any listed rule's
-  constraints all hold; "more than" is exclusive, "at least"/"at most" are
-  inclusive; a feature not named in a rule is unconstrained; values are
-  never NaN for a valid candidate [REF: §7.2's gates exclude malformed
-  windows, and the §7.3 feature rules carry a rangeNorm denominator floor,
-  so no NaN-specific rules are needed]. Features are
-  referred to by their §7.3 names. Name correspondences used in the tree file:
-  "off-axis variance" = `PCA2var`; "planar deviation Q44/Q75/Q94" =
-  `Q44`/`Q75`/`Q94`; "Q94/Q44 ratio" = `qRatio94`; "Q75/Q44 ratio" =
-  `qRatio75`; "arc change" = `arc`.
-
-Default model for this app [CR]: the tree (§7.4). It is the more recent model
-and is assumed to have a higher quality. However, the simpler models are easier
-to audit, and more straightforward to tune to make more or less sensitive.
-Users should also be able to configure their own models.
-
-The model should be specified in such a way that the calculation of scalars
-which are derivable from the input feature vector is done in the configurable
-part of the model, i.e. the app should not hardcode stuff like the Q94/Q44
-ratio, but rather the model should specify that this division is carried out.
+The reverse-engineered classifiers described in earlier revisions are no longer shipped.
+The experimental baseline is documented in SPEC-v1.1.md.
 
 #### 7.6 Verdict handling
 

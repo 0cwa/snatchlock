@@ -3,7 +3,7 @@ When the screen is on, it watches the accelerometer for movement. If there's a
 sudden movement, it runs a classifier model on the period of time before and
 after, and locks it depending on the verdict.
 
-Reverse-engineered classifier models from Google Play Services are included.
+The bundled baseline classifier is experimental and has not been validated for theft detection.
 
 - Does not require a Google account or Google Play Services.
 - No Internet permission.
