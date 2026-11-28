@@ -63,7 +63,7 @@ dependencies {
 val root = rootProject.projectDir
 val copyModels = tasks.register<Sync>("copyBuiltinModels") {
     from(root) {
-        include("snatchlock_baseline.lua")
+        include("snatchlock_baseline.lua", "google_20240820.lua", "google_20250206.lua")
     }
     into(layout.buildDirectory.dir("generated/modelAssets"))
 }

@@ -227,10 +227,19 @@ still: all 33 keys are always present in `f` for a valid candidate.
 
 ### D.5 Built-in models
 
-The bundled `snatchlock_baseline.lua` has slug `snatchlock-baseline` and no
+The default `snatchlock_baseline.lua` has slug `snatchlock-baseline` and no
 parameters. It accepts when PRE.max < 15 and POST.max > 35 m/s². These are
 independently authored experimental thresholds on window maximum acceleration,
 not a validated theft classifier.
+
+The Models screen also offers the original classifiers:
+
+- `google_20240820.lua` (Box) checks ranges of motion features. Its `sensitivity`
+  setting changes the width of those ranges.
+- `google_20250206.lua` (Tree) accepts when one of its decision rules matches.
+  `tools/gen_tree_lua.py` reads `decision_tree_compact.txt` to produce Lua.
+
+See [NOTICE.md](NOTICE.md) for model provenance.
 
 ### D.6 Detection records (debug)
 
@@ -241,9 +250,3 @@ not a validated theft classifier.
   most recent record; delete records older than 24 h; logcat (tag
   `SnatchLock`) notes that a record was written. If OFF: nothing is written
   anywhere (logcat beyond standard lifecycle logs included).
-
----
-
-## Historical classifier appendices
-
-Earlier revisions documented reverse-engineered classifiers; they are no longer shipped.
