@@ -13,8 +13,11 @@ class ModelStore(private val context: Context) {
 
     companion object {
         const val DEFAULT_SLUG = "snatchlock-baseline"
-        private val BUILTIN_ASSETS = mapOf(DEFAULT_SLUG to "snatchlock_baseline.lua")
-        private val RETIRED = setOf("google-20250206", "google-20240820")
+        private val BUILTIN_ASSETS = mapOf(
+            DEFAULT_SLUG to "snatchlock_baseline.lua",
+            "google-20240820" to "google_20240820.lua",
+            "google-20250206" to "google_20250206.lua",
+        )
         private const val MAX_BYTES = 1024 * 1024
         private const val PREFS = "models"
         private const val KEY_SELECTED = "selected"
@@ -110,7 +113,7 @@ class ModelStore(private val context: Context) {
         ensureBuiltins()
         return dir.listFiles { f -> f.name.endsWith(".lua") }
             ?.map { it.name.removeSuffix(".lua") }
-            ?.filter { LuaEngine.validSlug(it) && it !in RETIRED }
+            ?.filter { LuaEngine.validSlug(it) }
             ?.sorted()
             ?: emptyList()
     }
@@ -130,7 +133,7 @@ class ModelStore(private val context: Context) {
     // ---------- selection ----------
 
     var selectedSlug: String
-        get() = (prefs.getString(KEY_SELECTED, null) ?: DEFAULT_SLUG).let { if (it in RETIRED || !LuaEngine.validSlug(it)) DEFAULT_SLUG else it }
+        get() = prefs.getString(KEY_SELECTED, null)?.takeIf { LuaEngine.validSlug(it) } ?: DEFAULT_SLUG
         set(v) = prefs.edit().putString(KEY_SELECTED, v).apply()
 
     // ---------- metadata + evaluation ----------

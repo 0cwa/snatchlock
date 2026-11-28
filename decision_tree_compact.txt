@@ -1,0 +1,39 @@
+# Snatch decision rules (decision tree, model ID 20250206)
+
+## Semantics
+
+- The default verdict is **reject** (no snatch).
+- The verdict is **accept** (snatch) if and only if at least one rule below
+  is fully satisfied. 'More than' excludes equality; 'at most'/'at least'
+  include it. A feature not mentioned in a rule is unconstrained.
+- Inputs are never NaN (malformed windows are rejected upstream in the
+  feature-extraction gates of the specification).
+
+## Rules (22 accept cases)
+
+Accept if:
+
+- pre arc change is more than 7.0, and pre planar deviation Q44 is more than 1.6, and post planar deviation Q94 is more than 15.9, and post planar deviation Q75 is more than 11.2, and peak min second derivative is at most -0.6; or
+- pre mean Z is more than 6.2, and pre planar deviation Q44 is at most 1.6, and post RMS is more than 15.6, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is more than 350.0; or
+- pre mean Z is more than 6.2, and pre off-axis variance is more than 1.6, and pre planar deviation Q44 is at most 1.6, and pre normalized range is more than 1.7, and post RMS is more than 13.9, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is at most 350.0, and peak first derivative is more than 0.6, and peak min second derivative is at most -0.5; or
+- pre mean Z is more than 6.2, and pre off-axis variance is at most 1.6, and pre planar deviation Q44 is at most 1.6, and pre normalized range is more than 1.7, and post RMS is more than 13.9, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is at most 350.0, and peak first derivative is more than 0.6, and peak max second derivative is more than 1.5; or
+- pre mean Z is more than 6.2, and pre off-axis variance is at most 1.6, and pre planar deviation Q44 is at most 1.6, and pre normalized range is more than 1.7, and post mean Y is more than -0.7, and post RMS is more than 13.9, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is at most 350.0, and peak first derivative is more than 0.6, and peak max second derivative is at most 1.5; or
+- pre mean Z is between -1.8 (exclusive) and 6.2, and pre planar deviation Q44 is at most 1.6, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is more than 350.0; or
+- pre mean Z is between -1.8 (exclusive) and 6.2, and pre arc change is more than 0.9, and pre planar deviation Q94 is at most 4.5, and pre planar deviation Q44 is at most 1.6, and pre Q75/Q44 ratio is more than 1.2, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is at most 350.0; or
+- pre mean Z is between -1.8 (exclusive) and 6.2, and pre arc change is at most 0.9, and pre planar deviation Q94 is at most 4.5, and pre planar deviation Q44 is at most 1.6, and post mean Y is more than 2.0, and post planar deviation Q94 is more than 15.9, and peak magnitude bucket is at most 350.0; or
+- pre mean Z is more than 5.9, and pre max jerk is at most 0.1, and post mean Y is more than 2.0, and post RMS is more than 15.4, and post arc change is more than 17.4, and post planar deviation Q94 is at most 15.9, and post planar deviation Q44 is more than 5.0; or
+- pre mean Z is between 5.9 (exclusive) and 8.2, and pre max jerk is at most 0.1, and post mean Y is more than 2.0, and post RMS is at most 15.4, and post arc change is more than 17.4, and post planar deviation Q94 is at most 15.9, and post planar deviation Q44 is more than 5.0, and peak min second derivative is at most -0.4; or
+- pre mean Z is more than 5.9, and pre max jerk is at most 0.1, and post mean Y is more than 2.0, and post arc change is at most 17.4, and post planar deviation Q94 is at most 15.9, and post planar deviation Q44 is more than 5.0; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre RMS is more than 9.8, and pre off-axis variance is more than 1.6, and post mean Y is more than 0.2, and post RMS is more than 12.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9, and peak min second derivative is at most -0.7; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is more than 3.1, and post mean Y is more than 2.7, and post mean jerk is more than 1.5, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is more than 3.1, and post mean Y is more than 2.7, and post mean jerk is at most 1.5, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9, and post planar deviation Q44 is more than 5.3, and peak max second derivative is more than 0.1; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is more than 0.6, and post RMS is more than 13.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9; or
+- pre mean Z is between 0.3 (exclusive) and 5.9, and pre RMS is more than 9.7, and pre off-axis variance is at most 1.6, and pre planar deviation Q94 is more than 0.5, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is more than 0.6, and post mean Z is more than 1.1, and post RMS is at most 13.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9, and peak min second derivative is at most -0.3; or
+- pre mean Z is between 0.3 (exclusive) and 5.9, and pre RMS is at most 9.7, and pre off-axis variance is at most 1.6, and pre planar deviation Q94 is more than 0.5, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is more than 0.6, and post RMS is at most 13.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9; or
+- pre mean Z is between 0.3 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre planar deviation Q94 is at most 0.5, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is more than 0.6, and post RMS is at most 13.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9; or
+- pre mean Z is between -1.1 (exclusive) and 0.3, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is more than 0.6, and post RMS is at most 13.8, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 15.9, and peak magnitude bucket is more than 350.0; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is at most 0.6, and post off-axis variance is more than 19.1, and post planar deviation Q94 is between 13.1 (exclusive) and 15.9; or
+- pre mean Y is at most 2.5, and pre mean Z is between -1.1 (exclusive) and 5.9, and pre off-axis variance is at most 1.6, and pre Q94/Q44 ratio is at most 3.1, and post mean Y is at most 0.6, and post off-axis variance is more than 19.1, and post planar deviation Q94 is at most 13.1; or
+- pre mean Z is between -1.1 (exclusive) and 5.9, and pre planar deviation Q94 is at most 1.1, and post off-axis variance is at most 19.1, and post planar deviation Q94 is at most 15.9, and post planar deviation Q75 is more than 5.0.
+
+Otherwise, reject.

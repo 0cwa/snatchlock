@@ -7,10 +7,10 @@ When the screen is on, it watches the accelerometer for movement. If there's a
 sudden movement, it runs a classifier model on the period of time before and
 after, and locks it depending on the verdict.
 
-The bundled baseline model is experimental and has not been validated for
-theft detection. It uses independently authored thresholds on maximum motion.
-Earlier revisions included reverse-engineered Google Play Services models;
-their redistribution terms were not established. They remain in Git history.
+The Models screen includes the original Box and Tree classifiers. The original
+SnatchLock author reports that they verified the process used to produce these
+models was lawful. See [NOTICE.md](NOTICE.md) for model provenance. The default
+baseline is an experimental motion rule that has not been validated for theft detection.
 
 - Does not require a Google account or Google Play Services.
 - No Internet permission.

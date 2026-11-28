@@ -45,6 +45,47 @@ class LuaEngineTest {
     }
 
     @Test
+    fun treeModelVerdicts() {
+        val e = LuaEngine.create()
+        val m = e.load(File("../google_20250206.lua").readText(), "tree")
+        // rest -> reject
+        assertEquals(false, m.evaluate(restVector(), emptyMap()))
+        // rule 15 shape -> accept
+        val f = restVector()
+        f["PRE.meanZ"] = 0.0; f["PRE.PCA2var"] = 0.0; f["PRE.qRatio94"] = 3.1
+        f["PRE.meanY"] = 1.0
+        f["POST.meanY"] = 0.7; f["POST.RMS"] = 13.9; f["POST.PCA2var"] = 19.2
+        f["POST.Q94"] = 14.0
+        assertEquals(true, m.evaluate(f, emptyMap()))
+    }
+
+    @Test
+    fun boxModelSensitivityBounds() {
+        val e = LuaEngine.create()
+        val m = e.load(File("../google_20240820.lua").readText(), "box")
+        val base = mapOf(
+            "PRE.max" to 10.5, "PRE.RMS" to 9.9, "PRE.rangeNorm" to 1.0, "PRE.meanY" to 0.5,
+            "PRE.meanZ" to 9.0, "PRE.meanJerk" to 0.05, "PRE.maxJerk" to 0.1, "PRE.PCA2var" to 1.0,
+            "PRE.Q44" to 0.5, "PRE.Q75" to 1.0, "PRE.Q94" to 2.0, "PRE.qRatio94" to 2.0,
+            "PRE.qRatio75" to 1.5, "PRE.arc" to 5.0,
+            "POST.max" to 80.0, "POST.RMS" to 30.0, "POST.rangeNorm" to 6.0, "POST.meanY" to 5.0,
+            "POST.meanZ" to 3.0, "POST.meanJerk" to 2.0, "POST.maxJerk" to 5.0, "POST.PCA2var" to 200.0,
+            "POST.Q44" to 10.0, "POST.Q75" to 15.0, "POST.Q94" to 30.0, "POST.qRatio94" to 3.0,
+            "POST.qRatio75" to 2.0, "POST.arc" to 40.0,
+            "DIFF.dRMS" to 20.0
+        )
+        assertEquals(true, m.evaluate(base, mapOf("sensitivity" to 1.0)))
+        // anchored PRE.max upper: 19 at s=1, 28.18 at s=2
+        assertEquals(false, m.evaluate(base + ("PRE.max" to 25.0), mapOf("sensitivity" to 1.0)))
+        assertEquals(true, m.evaluate(base + ("PRE.max" to 25.0), mapOf("sensitivity" to 2.0)))
+        // anchored bounds never move
+        assertEquals(false, m.evaluate(base + ("PRE.max" to 9.5), mapOf("sensitivity" to 10.0)))
+        assertEquals(false, m.evaluate(base + ("DIFF.dRMS" to 3.0), mapOf("sensitivity" to 10.0)))
+        // missing param falls back to 1.0 inside the model
+        assertEquals(true, m.evaluate(base, emptyMap()))
+    }
+
+    @Test
     fun invalidModelsRejected() {
         val e = LuaEngine.create()
         assertFails { e.load("x = 1", "t") }                       // no slug

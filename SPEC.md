@@ -507,10 +507,10 @@ Implementation-internal feature indexing is free — any consistent order works
 as long as both models consume the same vector. The spec-level contract is
 the NAMES, not positions.
 
-#### 7.4–7.5 Historical classifiers
+#### 7.4–7.5 Bundled classifiers
 
-The reverse-engineered classifiers described in earlier revisions are no longer shipped.
-The experimental baseline is documented in SPEC-v1.1.md.
+The original Box and Tree classifiers are bundled alongside the experimental
+baseline. See SPEC-v1.1.md for the shipped files and NOTICE.md for their provenance.
 
 #### 7.6 Verdict handling
 
