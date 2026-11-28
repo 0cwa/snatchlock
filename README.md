@@ -39,3 +39,6 @@ the verification task requires a signed APK and checks its sole signer. Verify
 update compatibility on a device before release. The wrapper pins Gradle and its distribution checksum. Dependency checksums
 were bootstrapped from resolved artifacts and need independent review; they do
 not establish artifact provenance or reproducible builds.
+
+Pushes to `security-hardening` publish signed APKs automatically; see
+[RELEASING.md](RELEASING.md).
