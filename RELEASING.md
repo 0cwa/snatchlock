@@ -29,7 +29,8 @@ the count exceeds the highest released version code.
 
 ## Signing
 
-The Actions repository secret `SNATCHLOCK_ANDROID_SIGNING` is one JSON object:
+The Actions secret `SNATCHLOCK_ANDROID_SIGNING` in the `android-release-signing`
+environment is one JSON object:
 
 ```json
 {"keystoreBase64": "<single-line base64 PKCS12>", "keyAlias": "snatchlock", "password": "<store and key password>"}
@@ -40,9 +41,9 @@ The password is at least 16 printable ASCII characters without spaces.
 certificate fingerprint; a release signed by any other key fails. Android only
 accepts updates signed with the same key, so keep a backup of it.
 
-This is a repository secret, not protected by an environment approval: anyone who
-can push a branch can write a workflow that reads it. Grant write access
-accordingly.
+Configure `android-release-signing` to allow deployments only from the
+`security-hardening` branch. Leave manual approval disabled for automatic
+releases. Keep the secret in that environment so the branch policy applies.
 
 ## Reruns and overlapping pushes
 

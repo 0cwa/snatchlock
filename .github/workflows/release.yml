@@ -69,6 +69,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: android-release-signing
     permissions:
       contents: read
     outputs:
