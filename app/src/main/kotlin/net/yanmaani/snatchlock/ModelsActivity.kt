@@ -10,6 +10,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
+import androidx.lifecycle.Lifecycle
 import net.yanmaani.snatchlock.core.LuaEngine
 import net.yanmaani.snatchlock.model.ModelStore
 
@@ -27,7 +28,9 @@ class ModelsFragment : PreferenceFragmentCompat() {
     private val store by lazy { ModelStore(requireContext()) }
     private val modelExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var generation = 0
+    private var lifecycleGeneration = 0
     private var importCancellation: ModelStore.ImportCancellation? = null
+    private var pendingImport: Pair<Int, Result<String?>>? = null
     private data class Row(val slug: String, val model: ModelStore.Loaded?)
 
     private val filePicker =
@@ -40,6 +43,10 @@ class ModelsFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
         rebuild()
+        pendingImport?.let { (request, result) ->
+            pendingImport = null
+            finishImport(request, result)
+        }
     }
 
     private fun rebuild() {
@@ -55,7 +62,7 @@ class ModelsFragment : PreferenceFragmentCompat() {
                 Triple(selected, rows, runCatching { local.loadSelected() })
             }
             activity?.runOnUiThread {
-                if (!isAdded || request != generation) return@runOnUiThread
+                if (!isAdded || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || request != generation) return@runOnUiThread
                 result.onSuccess { (selected, rows, effective) -> render(selected, rows, effective) }
                     .onFailure { Toast.makeText(requireContext(), it.message ?: "Could not load models", Toast.LENGTH_LONG).show() }
             }
@@ -153,7 +160,7 @@ class ModelsFragment : PreferenceFragmentCompat() {
         modelExecutor.execute {
             val result = runCatching { ModelStore(context).load(slug = slug) }
             activity?.runOnUiThread {
-                if (!isAdded || request != generation) return@runOnUiThread
+                if (!isAdded || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || request != generation) return@runOnUiThread
                 val error = result.exceptionOrNull()
                 if (error != null) {
                     Toast.makeText(requireContext(), error.message ?: "Invalid model", Toast.LENGTH_LONG).show()
@@ -184,23 +191,39 @@ class ModelsFragment : PreferenceFragmentCompat() {
         val context = requireContext().applicationContext
         val cancellation = ModelStore.ImportCancellation()
         importCancellation = cancellation
+        val request = lifecycleGeneration
         val task = Thread {
             val result = runCatching { ModelStore(context).import(uri, cancellation) }
             activity?.runOnUiThread {
-                if (!isAdded) return@runOnUiThread
-                val slug = result.getOrNull()
-                if (slug == null) {
-                    AlertDialog.Builder(requireContext()).setTitle(R.string.model_import_invalid_title)
-                        .setMessage(result.exceptionOrNull()?.message ?: getString(R.string.model_import_invalid_generic))
-                        .setPositiveButton(android.R.string.ok, null).show()
-                } else select(slug)
+                if (!isAdded || request != lifecycleGeneration) return@runOnUiThread
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) finishImport(request, result)
+                else pendingImport = request to result
             }
         }
         importThread = task
         task.start()
     }
 
+    private fun finishImport(request: Int, result: Result<String?>) {
+        if (!isAdded || request != lifecycleGeneration) return
+        val slug = result.getOrNull()
+        if (slug == null) {
+            AlertDialog.Builder(requireContext()).setTitle(R.string.model_import_invalid_title)
+                .setMessage(result.exceptionOrNull()?.message ?: getString(R.string.model_import_invalid_generic))
+                .setPositiveButton(android.R.string.ok, null).show()
+        } else select(slug)
+    }
+
     private var importThread: Thread? = null
+    override fun onPause() {
+        generation++
+        lifecycleGeneration++
+        pendingImport = null
+        importThread?.interrupt()
+        importCancellation?.let { cancellation -> Thread { runCatching { cancellation.cancel() } }.start() }
+        super.onPause()
+    }
+
     override fun onDestroy() {
         generation++
         modelExecutor.shutdownNow()

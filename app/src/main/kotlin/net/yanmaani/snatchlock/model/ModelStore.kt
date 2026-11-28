@@ -46,16 +46,22 @@ class ModelStore(private val context: Context) {
     class ImportCancellation {
         private val signal = android.os.CancellationSignal()
         private val stream = java.util.concurrent.atomic.AtomicReference<java.io.InputStream?>()
+        private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         fun cancel() {
+            cancelled.set(true)
+            // Provider cancellation and stream closure must not block one another.
+            Thread { runCatching { stream.getAndSet(null)?.close() } }.start()
             signal.cancel()
-            stream.getAndSet(null)?.close()
         }
         internal fun open(context: Context, uri: android.net.Uri): java.io.InputStream {
             val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r", signal)
                 ?: throw java.io.IOException("Cannot open document")
-            val input = descriptor.createInputStream()
+            val input = try { descriptor.createInputStream() } catch (e: Exception) {
+                descriptor.close()
+                throw e
+            }
             stream.set(input)
-            if (signal.isCanceled) {
+            if (cancelled.get() || signal.isCanceled) {
                 stream.getAndSet(null)?.close()
                 throw java.io.InterruptedIOException("Import cancelled")
             }
