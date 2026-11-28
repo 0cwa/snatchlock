@@ -3,16 +3,25 @@ package net.yanmaani.snatchlock.core
 import org.luaj.vm2.Globals
 import org.luaj.vm2.LuaTable
 import org.luaj.vm2.LuaValue
+import org.luaj.vm2.Varargs
+import org.luaj.vm2.LuaError
+import org.luaj.vm2.lib.DebugLib
 import org.luaj.vm2.lib.jse.JsePlatform
 
-// Sandboxed Lua model engine per SPEC-v1.1 §D.4.
-//
-// Globals: math only (minus random/randomseed) plus a conservative set of
-// pure helpers. No io/os/load/string/table/luajava. LuaJ has no
-// instruction-budget debug hook, so there is no hard budget; models are
-// self-imported code, a runaway model is self-DoS, and Pipeline turns
-// thrown LuaError into REJECT.
-class LuaEngine private constructor(internal val globals: Globals) {
+// Each loaded model has its own restricted interpreter and instruction counter.
+class LuaEngine private constructor(internal val globals: Globals, private val budget: Budget) {
+    private class Budget : DebugLib() {
+        var remaining = 0
+        override fun onInstruction(pc: Int, v: Varargs, top: Int) {
+            if (--remaining < 0) throw LuaError("model instruction budget exceeded")
+            super.onInstruction(pc, v, top)
+        }
+    }
+
+    private inline fun <T> bounded(block: () -> T): T {
+        budget.remaining = 1_000_000
+        return block()
+    }
 
     // Compiled chunk wrapper: anonymous chunk variables (slug, name, params,
     // evaluate) survive in the chunk closure via setmetatable trickery is
@@ -29,7 +38,7 @@ class LuaEngine private constructor(internal val globals: Globals) {
     ) {
         fun evaluate(features: Map<String, Double>, params: Map<String, Double>): Boolean =
             synchronized(engine) {
-                evaluateFn.call(toLuaTable(features), toLuaTable(params)).toboolean()
+                engine.bounded { evaluateFn.call(toLuaTable(features), toLuaTable(params)).toboolean() }
             }
 
         companion object {
@@ -51,8 +60,12 @@ class LuaEngine private constructor(internal val globals: Globals) {
     )
 
     companion object {
+        fun validSlug(slug: String) = slug.length in 1..64 && slug.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*"))
+
         fun create(): LuaEngine {
             val g = JsePlatform.debugGlobals() // no luajava binding
+            val budget = Budget()
+            g.load(budget)
             val keep = setOf(
                 "_G", "math", "tostring", "tonumber", "pcall", "error",
                 "ipairs", "pairs", "assert", "_VERSION", "type", "select", "rawget",
@@ -67,27 +80,34 @@ class LuaEngine private constructor(internal val globals: Globals) {
                     math.set(k, LuaValue.NIL)
                 }
             }
-            return LuaEngine(g)
+            return LuaEngine(g, budget)
         }
     }
 
     @Synchronized fun load(source: String, chunkName: String): Loaded {
+        val isolated = create()
+        return isolated.loadIsolated(source, chunkName)
+    }
+
+    private fun loadIsolated(source: String, chunkName: String): Loaded = bounded {
         val fn = globals.load(source, chunkName).checkfunction()
         // Execute the chunk so its top-level assignments land in _G.
         fn.call()
         val g = globals.get("_G")
-        val slugField = g.get("slug")
-        val nameField = g.get("name")
-        val paramsField = g.get("params")
-        val evaluateFn = g.get("evaluate")
+        val slugField = g.rawget("slug")
+        val nameField = g.rawget("name")
+        val paramsField = g.rawget("params")
+        val evaluateFn = g.rawget("evaluate")
 
         if (!slugField.isstring()) throw LuaModelException("slug must be a string")
         if (!nameField.isstring()) throw LuaModelException("name must be a string")
         if (!evaluateFn.isfunction()) throw LuaModelException("evaluate must be a function")
+        if (!validSlug(slugField.tojstring())) throw LuaModelException("invalid model slug")
+        if (nameField.tojstring().isBlank() || nameField.tojstring().length > 128) throw LuaModelException("invalid model name")
         val params = if (paramsField.isnil()) emptyList() else parseParams(paramsField)
         // Wipe chunk fields so a later failed load can't see stale globals.
         for (k in listOf("slug", "name", "params", "evaluate")) g.set(k, LuaValue.NIL)
-        return Loaded(this, slugField.tojstring(), nameField.tojstring(), params, evaluateFn)
+        Loaded(this, slugField.tojstring(), nameField.tojstring(), params, evaluateFn)
     }
 
     private fun parseParams(v: LuaValue): List<ParamDecl> {
@@ -96,24 +116,27 @@ class LuaEngine private constructor(internal val globals: Globals) {
         val seen = HashSet<String>()
         var i: LuaValue = LuaValue.valueOf(1)
         while (true) {
-            val e = t.get(i)
+            val e = t.rawget(i)
             if (e.isnil()) break
             val d = e.checktable()
-            val slug = d.get("slug")
-            val name = d.get("name")
-            val desc = d.get("desc")
-            val def = d.get("default")
-            val min = d.get("min")
-            val max = d.get("max")
+            val slug = d.rawget("slug")
+            val name = d.rawget("name")
+            val desc = d.rawget("desc")
+            val def = d.rawget("default")
+            val min = d.rawget("min")
+            val max = d.rawget("max")
             if (!slug.isstring()) throw LuaModelException("param slug must be a string")
             if (!name.isstring()) throw LuaModelException("param name must be a string")
             if (!desc.isstring()) throw LuaModelException("param desc must be a string")
             if (!def.isnumber()) throw LuaModelException("param default must be a number")
             if (!min.isnumber()) throw LuaModelException("param min must be a number")
             if (!max.isnumber()) throw LuaModelException("param max must be a number")
+            if (out.size >= 64) throw LuaModelException("too many parameters")
             val slugS = slug.tojstring()
+            if (!validSlug(slugS) || name.tojstring().isBlank() || name.tojstring().length > 128 || desc.tojstring().length > 1024) throw LuaModelException("invalid parameter metadata")
             if (!seen.add(slugS)) throw LuaModelException("duplicate param slug: $slugS")
             val dV = def.todouble(); val minV = min.todouble(); val maxV = max.todouble()
+            if (!dV.isFinite() || !minV.isFinite() || !maxV.isFinite() || dV < minV || dV > maxV) throw LuaModelException("invalid parameter bounds: $slugS")
             if (minV > maxV) throw LuaModelException("param min > max: $slugS")
             out.add(ParamDecl(slugS, name.tojstring(), desc.tojstring(), dV, minV, maxV))
             i = i.add(1).arg1()  // keep LuaValue type across integer add

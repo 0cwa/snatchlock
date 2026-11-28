@@ -101,7 +101,7 @@ class CoreTest {
         assertEquals(9.81, f["RMS"]!!, 1e-6)
         assertTrue(f["PCA2var"]!! > 10.0, "planar variance on a circle should be large")
         assertTrue(f["Q94"]!! > 5.0)
-        assertTrue(f["arc"]!! > 30.0, "3.7Hz circle: 200ms stride spans 264deg of arc")
+        assertEquals(66.6, f["arc"]!!, 0.1, "3.7Hz circle: 50ms stride spans 66.6 degrees")
         assertEquals(0.0, f["meanJerk"]!!, 1e-9)
         assertEquals(0.0, f["rangeNorm"]!!, 1e-9)
     }
@@ -125,4 +125,16 @@ class CoreTest {
         // rangeNorm = sum|dMag| / axis span = 10/10 = 1
         assertEquals(1.0, f["rangeNorm"]!!, 1e-9)
     }
+    @Test
+    fun gapAndInvalidSamplesAreBounded() {
+        val rs = Resampler()
+        rs.add(Sample(0.0, 1.0, 0.0, 0.0))
+        rs.add(Sample(20.0, 1.0, 0.0, 0.0))
+        rs.add(Sample(Double.NaN, 1.0, 0.0, 0.0))
+        rs.add(Sample(1_000_000.0, 1.0, 0.0, 0.0))
+        assertEquals(0, rs.size)
+        rs.add(Sample(1_000_020.0, 1.0, 0.0, 0.0))
+        assertEquals(2, rs.size)
+    }
+
 }

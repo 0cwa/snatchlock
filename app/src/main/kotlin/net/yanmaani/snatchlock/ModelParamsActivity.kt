@@ -35,9 +35,7 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
     }
 
     private fun loaded(): ModelStore.Loaded {
-        val prev = store.selectedSlug
-        store.selectedSlug = slug
-        try { return store.load() } finally { store.selectedSlug = prev }
+        return store.load(slug = slug)
     }
 
     private fun rebuild() {
@@ -67,7 +65,7 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
                 AlertDialog.Builder(ctx)
                     .setMessage(ctx.getString(R.string.model_params_reset_confirm_unnamed, m.name))
                     .setPositiveButton(android.R.string.ok) { _, _ ->
-                        store.resetParams(m.slug); rebuild()
+                        store.resetParams(m.slug); rearm(); rebuild()
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
@@ -78,10 +76,15 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
         screen.clearIconSpace()
     }
 
+    private fun rearm() {
+        if (store.selectedSlug == slug) requireContext().startService(
+            android.content.Intent(requireContext(), LockService::class.java).setAction(LockService.ACTION_REARM))
+    }
+
     private fun editParam(m: ModelStore.Loaded, p: LuaEngine.ParamDecl) {
         val values = store.paramsFor(m)
         val input = EditText(requireContext()).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
             setText((values[p.slug] ?: p.default).toString())
         }
         AlertDialog.Builder(requireContext())
@@ -90,7 +93,9 @@ class ModelParamsFragment : PreferenceFragmentCompat() {
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val v = input.text.toString().toDoubleOrNull() ?: return@setPositiveButton
+                if (!v.isFinite()) return@setPositiveButton
                 store.setParam(m.slug, p.slug, v.coerceIn(p.min, p.max))
+                rearm()
                 rebuild()
             }
             .setNegativeButton(android.R.string.cancel, null)
