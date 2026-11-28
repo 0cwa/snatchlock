@@ -43,11 +43,32 @@ class ModelStore(private val context: Context) {
         }
     }
 
-    // SAF import: copy source into app storage, validate; returns slug or null.
-    fun import(uri: android.net.Uri): String? {
+    class ImportCancellation {
+        private val signal = android.os.CancellationSignal()
+        private val stream = java.util.concurrent.atomic.AtomicReference<java.io.InputStream?>()
+        fun cancel() {
+            signal.cancel()
+            stream.getAndSet(null)?.close()
+        }
+        internal fun open(context: Context, uri: android.net.Uri): java.io.InputStream {
+            val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r", signal)
+                ?: throw java.io.IOException("Cannot open document")
+            val input = descriptor.createInputStream()
+            stream.set(input)
+            if (signal.isCanceled) {
+                stream.getAndSet(null)?.close()
+                throw java.io.InterruptedIOException("Import cancelled")
+            }
+            return input
+        }
+        internal fun clear() { stream.set(null) }
+    }
+
+    // Cancellation requests provider cancellation and closes any open stream.
+    fun import(uri: android.net.Uri, cancellation: ImportCancellation = ImportCancellation()): String? {
         val tmp = File.createTempFile("import", ".tmp", dir)
         try {
-            val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Cannot open document")
+            val input = cancellation.open(context, uri)
             input.use { source -> tmp.outputStream().use { output ->
                 val buffer = ByteArray(8192)
                 var total = 0
@@ -61,7 +82,7 @@ class ModelStore(private val context: Context) {
                 }
             } }
             return store(tmp)
-        } finally { tmp.delete() }
+        } finally { cancellation.clear(); tmp.delete() }
     }
 
     @Throws(LuaModelException::class)
@@ -165,6 +186,19 @@ class ModelStore(private val context: Context) {
         }
         if (model.slug != slug) throw InvalidModel("model slug does not match file")
         return Loaded(model.slug, model.name, model.params, hash, model)
+    }
+
+    data class SelectedModel(val model: Loaded, val fallbackReason: String?)
+
+    // Never changes the stored selection; callers can report the fallback to the user.
+    fun loadSelected(): SelectedModel {
+        val selected = selectedSlug
+        return try {
+            SelectedModel(load(slug = selected), null)
+        } catch (e: Exception) {
+            if (selected == DEFAULT_SLUG) throw e
+            SelectedModel(load(slug = DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
+        }
     }
 
     // Per-model parameter storage: declared defaults overridden by saved values.
