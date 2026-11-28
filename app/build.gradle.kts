@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Properties
 plugins {
@@ -59,9 +60,9 @@ dependencies {
 // Built-in Lua models live at the repo root; copy them into assets at build
 // time so the app loads them through the same pipeline as imported models.
 val root = rootProject.projectDir
-val copyModels = tasks.register<Copy>("copyBuiltinModels") {
+val copyModels = tasks.register<Sync>("copyBuiltinModels") {
     from(root) {
-        include("google_20250206.lua", "google_20240820.lua")
+        include("snatchlock_baseline.lua")
     }
     into(layout.buildDirectory.dir("generated/modelAssets"))
 }
@@ -72,6 +73,34 @@ tasks.named("preBuild") {
 fun loadKeystoreProps(f: File): List<String> {
     val p = Properties()
     f.inputStream().use { p.load(it) }
-    return listOf(p.getProperty("storeFile"), p.getProperty("storePassword"),
-        p.getProperty("keyAlias"), p.getProperty("keyPassword"))
+    return listOf("storeFile", "storePassword", "keyAlias", "keyPassword").map { key ->
+        p.getProperty(key)?.takeIf { it.isNotBlank() }
+            ?: error("Missing $key in keystore.properties")
+    }
+}
+
+// Publication is explicit: assembleRelease remains available for local unsigned builds.
+val verifyReleaseForPublication = tasks.register("verifyReleaseForPublication") {
+    dependsOn("assembleRelease")
+    doLast {
+        val expected = providers.gradleProperty("releaseCertificateSha256").orNull
+            ?.replace(":", "")?.uppercase()
+        require(expected != null && expected.matches(Regex("[0-9A-F]{64}"))) {
+            "Set -PreleaseCertificateSha256 to the trusted signing certificate SHA-256"
+        }
+        require(rootProject.file("keystore.properties").isFile) { "Publication requires keystore.properties" }
+        val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile
+        require(apk.isFile) { "Signed release APK missing: $apk" }
+        val output = ByteArrayOutputStream()
+        exec {
+            commandLine(android.sdkDirectory.resolve("build-tools/${android.buildToolsVersion}/apksigner"),
+                "verify", "--verbose", "--print-certs", apk)
+            standardOutput = output
+        }
+        val fingerprints = Regex("(?im)^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$")
+            .findAll(output.toString()).map { it.groupValues[1].uppercase() }.toList()
+        require(fingerprints.size == 1 && fingerprints.single() == expected) {
+            "Release signer does not match the expected certificate"
+        }
+    }
 }
