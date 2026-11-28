@@ -14,8 +14,9 @@ android {
         applicationId = "net.yanmaani.snatchlock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // The release workflow overrides these; see RELEASING.md.
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1
+        versionName = "1.0" + providers.gradleProperty("releaseVersionSuffix").getOrElse("")
     }
 
     sourceSets.getByName("main") {

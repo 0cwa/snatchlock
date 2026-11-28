@@ -1,0 +1,155 @@
+name: Release
+
+# Releases every push to the default branch. There is deliberately no pull
+# request trigger. See RELEASING.md.
+on:
+  push:
+    branches: [security-hardening]
+
+permissions: {}
+
+jobs:
+  # Runs repository and dependency code. No signing secret, read-only token.
+  build:
+    name: Test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version-code: ${{ steps.version.outputs.code }}
+      commit: ${{ steps.version.outputs.commit }}
+      apk-sha256: ${{ steps.apk.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the version code counts all commits
+          persist-credentials: false
+      # Official checksum of the committed wrapper JAR; update it with the wrapper:
+      # https://services.gradle.org/distributions/gradle-8.11.1-wrapper.jar.sha256
+      - name: Verify Gradle wrapper
+        run: echo "2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check --strict
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Derive version
+        id: version
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "code=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Test, lint and build unsigned APK
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: >-
+          ./gradlew --no-daemon --console=plain
+          "-PreleaseVersionCode=$VERSION_CODE" "-PreleaseVersionSuffix=+g$COMMIT"
+          :core:test :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+      - name: Record APK checksum
+        id: apk
+        run: |
+          set -euo pipefail
+          sum=$(sha256sum app/build/outputs/apk/release/app-release-unsigned.apk)
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # The only job that sees the signing secret. Runs no Gradle or dependency code.
+  sign:
+    name: Sign and verify
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      apk-sha256: ${{ steps.apk.outputs.sha256 }}
+    env:
+      APK: signed/snatchlock-${{ needs.build.outputs.version-code }}-${{ needs.build.outputs.commit }}.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            release
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          path: unsigned
+      - name: Check unsigned APK
+        env:
+          EXPECTED: ${{ needs.build.outputs.apk-sha256 }}
+        run: echo "$EXPECTED  unsigned/app-release-unsigned.apk" | sha256sum --check --strict
+      - name: Sign
+        env:
+          SNATCHLOCK_ANDROID_SIGNING: ${{ secrets.SNATCHLOCK_ANDROID_SIGNING }}
+        run: |
+          mkdir -p signed
+          bash .github/scripts/sign-apk.sh unsigned/app-release-unsigned.apk "$APK"
+      - name: Verify signature and version
+        env:
+          VERSION_CODE: ${{ needs.build.outputs.version-code }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: bash .github/scripts/verify-apk.sh "$APK" "$VERSION_CODE" "$COMMIT"
+      - name: Record APK checksum
+        id: apk
+        run: |
+          set -euo pipefail
+          sum=$(sha256sum "$APK")
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apk
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # The only job with write access. No signing secret.
+  publish:
+    name: Publish release
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # One publisher at a time, without dropping runs that are waiting.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+      queue: max
+    env:
+      VERSION_CODE: ${{ needs.build.outputs.version-code }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      APK: signed/snatchlock-${{ needs.build.outputs.version-code }}-${{ needs.build.outputs.commit }}.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            release
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-apk
+          path: signed
+      - name: Verify signed APK
+        env:
+          EXPECTED: ${{ needs.sign.outputs.apk-sha256 }}
+        run: |
+          echo "$EXPECTED  $APK" | sha256sum --check --strict
+          bash .github/scripts/verify-apk.sh "$APK" "$VERSION_CODE" "$COMMIT"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-release.sh "$APK" "$VERSION_CODE"
