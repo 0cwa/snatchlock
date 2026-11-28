@@ -17,9 +17,9 @@ fun quantile(sorted: DoubleArray, q: Double): Double {
 // index range [from, until). Returns unprefixed names; caller adds PRE./POST.
 object Features {
     const val RANGE_FLOOR = 1e-6
-    const val ARC_STRIDE = 5
+    const val ARC_STEP_MS = 50.0
 
-    fun extract(g: Resampler, from: Int, until: Int): Map<String, Double> {
+    fun extract(g: Resampler, from: Int, until: Int, windowStart: Double = g.t(from), windowEnd: Double = g.t(until - 1)): Map<String, Double> {
         val n = until - from
         require(n > 0)
 
@@ -123,23 +123,31 @@ object Features {
         val q75 = quantile(devs, 0.75)
         val q94 = quantile(devs, 0.94)
 
-        // arc: mean angle between consecutive vectors on the 5:1-downsampled
-        // window; degrees; NaN terms -> 0.
+        // Arc uses a window-local 20 Hz grid. Interpolate the 100 Hz feature
+        // grid at each 50 ms timestamp; do not anchor the grid to buffer origin.
         var arcSum = 0.0; var arcN = 0
-        var i = from
-        while (i + ARC_STRIDE < until) {
-            val ax = g.x(i); val ay = g.y(i); val az = g.z(i)
-            val bx = g.x(i + ARC_STRIDE); val by = g.y(i + ARC_STRIDE); val bz = g.z(i + ARC_STRIDE)
+        val arcStart = windowStart
+        val arcEnd = windowEnd
+        var t0 = arcStart
+        var a = interpolated(g, from, until, t0)
+        while (t0 + ARC_STEP_MS <= arcEnd + 1e-9) {
+            val t1 = t0 + ARC_STEP_MS
+            val b = interpolated(g, from, until, t1)
+            val ax = a[0]; val ay = a[1]; val az = a[2]
+            val bx = b[0]; val by = b[1]; val bz = b[2]
             val am = sqrt(ax * ax + ay * ay + az * az)
             val bm = sqrt(bx * bx + by * by + bz * bz)
-            if (am > RANGE_FLOOR && bm > RANGE_FLOOR) {
+            var deg = 0.0 // Undefined angles (including zero-magnitude vectors) contribute NaN → 0.
+            if (am > 0.0 && bm > 0.0) {
                 var dot = (ax * bx + ay * by + az * bz) / (am * bm)
                 if (dot > 1.0) dot = 1.0 else if (dot < -1.0) dot = -1.0
-                val deg = Math.toDegrees(acos(dot))
-                arcSum += if (deg.isNaN()) 0.0 else deg
-                arcN++
+                val angle = Math.toDegrees(acos(dot))
+                if (!angle.isNaN()) deg = angle
             }
-            i += ARC_STRIDE
+            arcSum += deg
+            arcN++
+            t0 = t1
+            a = b
         }
         val arc = if (arcN > 0) arcSum / arcN else 0.0
 
@@ -153,5 +161,21 @@ object Features {
             "qRatio75" to if (q44 > 0) q75 / q44 else 0.0,
             "arc" to arc
         )
+    }
+
+    private fun interpolated(g: Resampler, from: Int, until: Int, t: Double): DoubleArray {
+        var lo = from
+        var hi = until
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (g.t(mid) < t) lo = mid + 1 else hi = mid
+        }
+        if (lo < until && g.t(lo) == t) return doubleArrayOf(g.x(lo), g.y(lo), g.z(lo))
+        if (lo == 0 || lo >= until) return doubleArrayOf(0.0, 0.0, 0.0)
+        val left = lo - 1
+        val f = (t - g.t(left)) / (g.t(lo) - g.t(left))
+        return doubleArrayOf(g.x(left) + (g.x(lo) - g.x(left)) * f,
+            g.y(left) + (g.y(lo) - g.y(left)) * f,
+            g.z(left) + (g.z(lo) - g.z(left)) * f)
     }
 }
