@@ -90,4 +90,9 @@ class Resampler(private val stepMs: Double = 10.0) {
 
     fun t(i: Int) = ts[i]
     fun x(i: Int) = xs[i]; fun y(i: Int) = ys[i]; fun z(i: Int) = zs[i]
+
+    fun clear() {
+        ts.clear(); xs.clear(); ys.clear(); zs.clear()
+        lastRaw = null
+    }
 }

@@ -65,6 +65,7 @@ class Pipeline(
     private var lastTriggerT = Double.NEGATIVE_INFINITY
     private val armed = ArrayDeque<Candidate>()   // phase A: awaiting scan
     private val pendingEvaluations = mutableSetOf<Candidate>()
+    private var screenOff = false
 
     fun onSample(s: Sample) {
         if (!raw.add(s)) return // non-monotonic dropped, counter in buffer
@@ -114,7 +115,13 @@ class Pipeline(
             return
         }
         pendingEvaluations.remove(c)
-        evaluate(c)
+        if (last < tail) {
+            dbg("eval reject: POST tail missing (last=${fmt(last)} tail=${fmt(tail)})")
+            verdict(false, c, emptyMap())
+        } else {
+            evaluate(c)
+        }
+        clearAfterScreenOffIfDone()
     }
 
     // §7.1 derivative scan over raw samples in [t-20, t+1000].
@@ -226,9 +233,74 @@ class Pipeline(
         onVerdict(c, f, accept, cap)
     }
 
-    // Called on disarm (v1.0 §6/§7.6): keep pending work, clear raw only if
-    // nothing pending. The Android layer decides persistence details.
+    // Screen-off arrives after the sensor listener is unregistered, so no
+    // later sample can advance an armed trigger. Use the buffered samples to
+    // finish a complete scan; an incomplete scan is an explicit rejection.
+    // Any accepted scan still gets its bounded evaluation deadline.
     private val hasPending get() = armed.isNotEmpty() || pendingEvaluations.isNotEmpty()
-    fun onDisarm(): Boolean =
-        if (!hasPending) { raw.clear(); true } else false
+    fun onDisarm(preservePending: Boolean = false): Boolean {
+        if (!preservePending) {
+            armed.clear()
+            pendingEvaluations.clear()
+            raw.clear()
+            res.clear()
+            screenOff = false
+            return true
+        }
+
+        screenOff = true
+        val armedNow = armed.toList()
+        armed.clear()
+        val last = raw.samples.lastOrNull()?.t ?: Double.NEGATIVE_INFINITY
+        for (c in armedNow) {
+            scans++
+            if (last - c.tPeak < PipelineConfig.SCAN_WAIT_MS) {
+                dbg("scan reject: incomplete at screen-off")
+                verdict(false, c, emptyMap())
+                continue
+            }
+            val scannedC = scan(c)
+            if (scannedC == null) {
+                dbg("scan reject at screen-off: peak=${fmt(c.peakMag)}")
+            } else {
+                candidates++
+                pendingEvaluations.add(scannedC)
+                schedule(scannedC.tPeak + PipelineConfig.EVAL_AT_MS) {
+                    evaluateAtDeadline(scannedC, scannedC.tPeak + PipelineConfig.EVAL_AT_MS)
+                }
+            }
+        }
+        clearAfterScreenOffIfDone()
+        return !hasPending
+    }
+
+    private fun clearAfterScreenOffIfDone() {
+        if (screenOff && !hasPending) {
+            raw.clear()
+            res.clear()
+        }
+    }
+}
+
+/** Session validity and the shared final gate between verdicts and device locking. */
+class VerdictLockGate {
+    private var generation = 0L
+
+    @Synchronized
+    fun startSession(): Long = ++generation
+
+    @Synchronized
+    fun cancelSession() { generation++ }
+
+    @Synchronized
+    fun isCurrent(session: Long): Boolean = generation == session
+
+    @Synchronized
+    fun shouldIntervene(
+        session: Long,
+        accepted: Boolean,
+        adminActive: Boolean,
+        deviceSecure: Boolean,
+        deviceLocked: Boolean,
+    ): Boolean = accepted && generation == session && adminActive && deviceSecure && !deviceLocked
 }

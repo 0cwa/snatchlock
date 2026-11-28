@@ -27,6 +27,7 @@ import android.content.ComponentName
 import android.util.Log
 import net.yanmaani.snatchlock.core.Pipeline
 import net.yanmaani.snatchlock.core.Sample
+import net.yanmaani.snatchlock.core.VerdictLockGate
 import net.yanmaani.snatchlock.model.ModelStore
 
 class LockService : Service() {
@@ -69,7 +70,7 @@ class LockService : Service() {
     private lateinit var detectorHandler: Handler
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionLock = Any()
-    private var generation = 0L
+    private val verdictGate = VerdictLockGate()
     @Volatile private var sampleCount = 0L
     private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
@@ -184,7 +185,7 @@ class LockService : Service() {
 
     private fun arm() {
         if (detectorStatus.armed) return
-        val session = synchronized(sessionLock) { ++generation }
+        val session = synchronized(sessionLock) { verdictGate.startSession() }
         detectorHandler.post {
             if (!isCurrent(session)) return@post
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("onboarded", false) ||
@@ -205,7 +206,14 @@ class LockService : Service() {
                 }) { candidate, f, accepted, capture ->
                 if (accepted) {
                     synchronized(sessionLock) {
-                        if (generation == session && pipeline === next) intervene(model)
+                        val kg = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+                        if (verdictGate.shouldIntervene(
+                                session = session,
+                                accepted = true,
+                                adminActive = dpm.isAdminActive(adminComponent),
+                                deviceSecure = kg.isDeviceSecure,
+                                deviceLocked = kg.isDeviceLocked,
+                            ) && pipeline === next) intervene(model)
                     }
                     if (isCurrent(session) && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) {
                         val samples = capture.toList()
@@ -232,10 +240,10 @@ class LockService : Service() {
     }
 
     private val recordExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private fun isCurrent(session: Long) = synchronized(sessionLock) { generation == session }
+    private fun isCurrent(session: Long) = verdictGate.isCurrent(session)
     private fun publish(session: Long, active: Boolean, reason: String?) {
         synchronized(sessionLock) {
-            if (generation != session) return
+            if (!verdictGate.isCurrent(session)) return
             detectorStatus = DetectorStatus(active, reason)
         }
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
@@ -243,12 +251,12 @@ class LockService : Service() {
 
     private fun disarm(preservePending: Boolean = false) {
         synchronized(sessionLock) {
-            if (!preservePending) generation++
+            if (!preservePending) verdictGate.cancelSession()
             detectorStatus = DetectorStatus(false, null)
         }
         detectorHandler.post {
             sensorManager.unregisterListener(sensorListener)
-            val cleared = pipeline?.onDisarm() ?: true
+            val cleared = pipeline?.onDisarm(preservePending) ?: true
             if (!preservePending || cleared) pipeline = null
         }
         updateNotification()
