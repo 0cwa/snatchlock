@@ -27,7 +27,7 @@ class RingBuffer(private val capacity: Int = 4000) {
     val droppedNonMonotonic: Int get() = dropped
 
     fun add(s: Sample): Boolean {
-        if (s.t <= lastT) { dropped++; return false }
+        if (!s.t.isFinite() || !s.x.isFinite() || !s.y.isFinite() || !s.z.isFinite() || s.t <= lastT) { dropped++; return false }
         q.addLast(s)
         val cutoff = s.t - HORIZON_MS
         while (q.isNotEmpty() && (q.first().t < cutoff || q.size > capacity)) q.removeFirst()
@@ -52,9 +52,15 @@ class Resampler(private val stepMs: Double = 10.0) {
     val size: Int get() = ts.size
 
     fun add(s: Sample) {
+        if (!s.t.isFinite() || !s.x.isFinite() || !s.y.isFinite() || !s.z.isFinite()) return
         val prev = lastRaw
+        if (prev != null && s.t <= prev.t) return
         lastRaw = s
-        if (prev == null || s.t <= prev.t) return
+        if (prev == null) return
+        if (s.t - prev.t > HORIZON_MS) {
+            ts.clear(); xs.clear(); ys.clear(); zs.clear()
+            return
+        }
         var g = floor(prev.t / stepMs + 1.0) * stepMs
         while (g <= s.t) {
             val f = (g - prev.t) / (s.t - prev.t)
@@ -62,7 +68,9 @@ class Resampler(private val stepMs: Double = 10.0) {
             xs.add(prev.x + (s.x - prev.x) * f)
             ys.add(prev.y + (s.y - prev.y) * f)
             zs.add(prev.z + (s.z - prev.z) * f)
-            g += stepMs
+            val next = g + stepMs
+            if (next <= g) break
+            g = next
         }
         val cutoff = s.t - HORIZON_MS
         var i = 0
