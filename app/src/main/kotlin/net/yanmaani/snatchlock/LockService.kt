@@ -28,7 +28,7 @@ import android.util.Log
 import net.yanmaani.snatchlock.core.Pipeline
 import net.yanmaani.snatchlock.core.Sample
 import net.yanmaani.snatchlock.core.SensorRegistrationIntent
-import net.yanmaani.snatchlock.core.VerdictLockGate
+import net.yanmaani.snatchlock.core.ScreenOffVerdictCoordinator
 import net.yanmaani.snatchlock.model.ModelStore
 
 class LockService : Service() {
@@ -71,7 +71,7 @@ class LockService : Service() {
     private lateinit var detectorHandler: Handler
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionLock = Any()
-    private val verdictGate = VerdictLockGate()
+    private val verdictCoordinator = ScreenOffVerdictCoordinator()
     private val registrationIntent = SensorRegistrationIntent()
     // Accessed only on the detector thread.
     private var registeredRequest: Long? = null
@@ -190,7 +190,7 @@ class LockService : Service() {
     private fun arm() {
         if (detectorStatus.armed) return
         val (session, registrationRequest) = synchronized(sessionLock) {
-            verdictGate.startSession() to registrationIntent.requestArm()
+            verdictCoordinator.startSession() to registrationIntent.requestArm()
         }
         detectorHandler.post {
             if (!isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return@post
@@ -223,7 +223,7 @@ class LockService : Service() {
                 if (accepted) {
                     synchronized(sessionLock) {
                         val kg = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
-                        if (verdictGate.shouldIntervene(
+                        if (verdictCoordinator.shouldIntervene(
                                 session = session,
                                 accepted = true,
                                 adminActive = dpm.isAdminActive(adminComponent),
@@ -262,10 +262,10 @@ class LockService : Service() {
     }
 
     private val recordExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private fun isCurrent(session: Long) = verdictGate.isCurrent(session)
+    private fun isCurrent(session: Long) = verdictCoordinator.isCurrent(session)
     private fun publish(session: Long, registrationRequest: Long, active: Boolean, reason: String?) {
         synchronized(sessionLock) {
-            if (!verdictGate.isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return
+            if (!verdictCoordinator.isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return
             detectorStatus = DetectorStatus(active, reason)
         }
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
@@ -273,7 +273,7 @@ class LockService : Service() {
 
     private fun disarm(preservePending: Boolean = false) {
         val registrationRequest = synchronized(sessionLock) {
-            if (!preservePending) verdictGate.cancelSession()
+            verdictCoordinator.requestDisarm(preservePending)
             detectorStatus = DetectorStatus(false, null)
             registrationIntent.requestDisarm()
         }
@@ -285,7 +285,7 @@ class LockService : Service() {
                 sensorManager.unregisterListener(sensorListener)
                 registeredRequest = null
             }
-            val cleared = pipeline?.onDisarm(preservePending) ?: true
+            val cleared = verdictCoordinator.finishDisarm(pipeline, preservePending)
             if (!preservePending || cleared) pipeline = null
         }
         updateNotification()

@@ -32,7 +32,7 @@ class ScreenOffCoordinationTest {
         val harness = Harness()
         harness.feedThroughPostTail()
 
-        assertTrue(!harness.screenOff(), "a scanned candidate must remain pending until its evaluation deadline")
+        assertTrue(!harness.screenOff(), "service screen-off coordination must preserve the pending evaluation")
         harness.runPending()
 
         assertEquals(listOf(true), harness.verdicts)
@@ -99,8 +99,8 @@ class ScreenOffCoordinationTest {
     }
 
     private class Harness {
-        private val verdictGate = VerdictLockGate()
-        private val session = verdictGate.startSession()
+        private val coordinator = ScreenOffVerdictCoordinator()
+        private val session = coordinator.startSession()
         private val tasks = ArrayDeque<() -> Unit>()
         val verdicts = mutableListOf<Boolean>()
         var lockRequests = 0
@@ -109,7 +109,7 @@ class ScreenOffCoordinationTest {
             schedule = { _, task -> tasks.addLast(task) },
         ) { _, _, accepted, _ ->
             verdicts += accepted
-            if (verdictGate.shouldIntervene(
+            if (coordinator.shouldIntervene(
                     session = session,
                     accepted = accepted,
                     adminActive = true,
@@ -135,9 +135,18 @@ class ScreenOffCoordinationTest {
             }
         }
 
-        fun screenOff(): Boolean = pipeline.onDisarm(preservePending = true)
+        // These are the same two calls LockService makes on ACTION_SCREEN_OFF:
+        // invalidate the service session only for a non-preserving disarm, then
+        // finish pipeline disarm on the detector thread.
+        fun screenOff(): Boolean {
+            coordinator.requestDisarm(preservePending = true)
+            return coordinator.finishDisarm(pipeline, preservePending = true)
+        }
 
-        fun rearm() { verdictGate.cancelSession() }
+        fun rearm() {
+            coordinator.requestDisarm(preservePending = false)
+            coordinator.startSession()
+        }
 
         fun runPending() {
             while (tasks.isNotEmpty()) tasks.removeFirst().invoke()
