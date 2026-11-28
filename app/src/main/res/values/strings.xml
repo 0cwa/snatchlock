@@ -73,7 +73,7 @@
     <!-- About -->
     <string name="about_title">About</string>
     <string name="about_body">SnatchLock locks your device when it is yanked rapidly. To test it, hold your phone still for a few seconds, then make a sudden movement.</string>
-    <string name="about_force_stop_note">If you force-stop SnatchLock from Android settings, protection is off until the next reboot or manual launch.</string>
+    <string name="about_force_stop_note">If you force-stop SnatchLock from Android settings, protection is off until you open the app again. A reboot may not restart a force-stopped app.</string>
 
     <!-- Notifications -->
     <string name="notif_channel_status_name">Status</string>
@@ -85,4 +85,7 @@
     <string name="notif_status_inactive">Not active: %1$s</string>
     <string name="notif_lock_title">Device was locked owing to sudden motion</string>
     <string name="notif_lock_text">Model: %1$s (%2$s, %3$s)</string>
+    <string name="detector_model_error">Not active: model could not be loaded</string>
+    <string name="detector_sensor_error">Not active: accelerometer registration failed</string>
+    <string name="detector_inactive">Detector is not active</string>
 </resources>

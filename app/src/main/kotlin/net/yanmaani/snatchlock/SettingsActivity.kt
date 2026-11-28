@@ -59,6 +59,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             records.setOnPreferenceChangeListener { _, newValue ->
                 ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
                     .putBoolean("records", newValue == true).apply()
+                ctx.startForegroundService(Intent(ctx, LockService::class.java).setAction(LockService.ACTION_REARM))
                 true
             }
         }

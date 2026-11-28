@@ -13,7 +13,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
-import net.yanmaani.snatchlock.model.ModelStore
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 
 // AOSP-Settings-style shell: toolbar + fragment container.
 open class ToolbarPrefsActivity : AppCompatActivity() {
@@ -81,19 +82,27 @@ class MainFragment : Fragment() {
             Intent(requireContext(), LockService::class.java))
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { refresh() }
+    }
+    override fun onResume() {
+        super.onResume()
+        requireContext().registerReceiver(statusReceiver, IntentFilter(LockService.ACTION_STATUS), Context.RECEIVER_NOT_EXPORTED)
+        refresh()
+    }
+    override fun onPause() { requireContext().unregisterReceiver(statusReceiver); super.onPause() }
 
     private fun refresh() {
         val v = view ?: return
         val ctx = requireContext()
-        val m = try { ModelStore(ctx).load() } catch (_: Exception) { null }
         v.findViewById<TextView>(R.id.main_hero_title).text = getString(
-            if (PermChecks.hasAccel(ctx) && PermChecks.adminActive(ctx))
+            if (LockService.armedNow && PermChecks.adminActive(ctx))
                 R.string.main_hero_protected else R.string.main_hero_inactive)
         v.findViewById<TextView>(R.id.main_hero_sub).text = when {
             !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_no_accelerometer)
             !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_reason_admin)
-            else -> ctx.getString(R.string.main_model_line, m?.name ?: "—")
+            LockService.armedNow -> ctx.getString(R.string.notif_status_active)
+            else -> ctx.getString(R.string.detector_inactive)
         }
         val warn = !PermChecks.rows(ctx).all { it.granted() }
         val w = v.findViewById<TextView>(R.id.main_warning)

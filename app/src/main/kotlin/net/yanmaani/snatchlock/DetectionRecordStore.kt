@@ -1,7 +1,7 @@
 package net.yanmaani.snatchlock
 
 import android.content.Context
-import android.util.Log
+import org.json.JSONObject
 import net.yanmaani.snatchlock.core.Candidate
 import net.yanmaani.snatchlock.core.Sample
 import net.yanmaani.snatchlock.model.ModelStore
@@ -23,6 +23,11 @@ class DetectionRecordStore(private val context: Context) {
 
     private val dir: File get() = File(context.filesDir, DIR).apply { mkdirs() }
 
+    fun purgeExpired() {
+        val now = System.currentTimeMillis()
+        for (f in dir.listFiles() ?: emptyArray()) if (now - f.lastModified() > MAX_AGE_MS) f.delete()
+    }
+
     fun record(
         model: ModelStore.Loaded,
         params: Map<String, Double>,
@@ -36,32 +41,34 @@ class DetectionRecordStore(private val context: Context) {
             for (f in dir.listFiles() ?: emptyArray()) {
                 if (now - f.lastModified() > MAX_AGE_MS) f.delete()
             }
-            val out = File(dir, "record_${System.currentTimeMillis()}.jsonl")
-            out.writer().use { w ->
+            val out = File(dir, "record.jsonl")
+            val staged = File(dir, "record.tmp")
+            staged.writer().use { w ->
                 w.write("{\"kind\":\"meta\",\"t\":" + System.currentTimeMillis() +
-                    ",\"model\":\"" + model.slug + ":" + model.hash + "\"}\n")
+                    ",\"model\":" + JSONObject.quote(model.slug + ":" + model.hash) + "}\n")
                 w.write("{\"kind\":\"candidate\",\"t_peak\":" + candidate.tPeak +
                     ",\"peakMag\":" + candidate.peakMag +
                     ",\"d1\":" + candidate.maxFirstDeriv +
                     ",\"d2min\":" + candidate.minSecondDeriv +
                     ",\"d2max\":" + candidate.maxSecondDeriv + "}\n")
                 for ((k, v) in params) {
-                    w.write("{\"kind\":\"param\",\"k\":\"$k\",\"v\":$v}\n")
+                    w.write("{\"kind\":\"param\",\"k\":${JSONObject.quote(k)},\"v\":$v}\n")
                 }
                 for ((k, v) in features) {
-                    w.write("{\"kind\":\"feature\",\"k\":\"$k\",\"v\":$v}\n")
+                    w.write("{\"kind\":\"feature\",\"k\":${JSONObject.quote(k)},\"v\":$v}\n")
                 }
                 for (s in capture) {
                     w.write("{\"kind\":\"sample\",\"t\":" + s.t + ",\"x\":" + s.x + ",\"y\":" + s.y + ",\"z\":" + s.z + "}\n")
                 }
             }
+            if (!staged.renameTo(out)) { staged.delete(); return }
             // only latest kept
             for (f in dir.listFiles() ?: emptyArray()) {
                 if (f != out) f.delete()
             }
-            Log.i(LockService.TAG, "detection record written: ${out.name}")
+
         } catch (e: Exception) {
-            Log.w(LockService.TAG, "record failed: ${e.message}")
+
         }
     }
 }

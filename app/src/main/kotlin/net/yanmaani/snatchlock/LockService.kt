@@ -14,6 +14,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
@@ -35,6 +37,7 @@ class LockService : Service() {
         const val CHANNEL_STATUS = "status"
         const val CHANNEL_ALERT = "alert"
         const val ACTION_TEST_LOCK = "net.yanmaani.snatchlock.TEST_LOCK"
+        const val ACTION_STATUS = "net.yanmaani.snatchlock.STATUS"
         const val ACTION_REARM = "net.yanmaani.snatchlock.REARM"
 
         // Live diagnostics for the sensor-check screen (same process).
@@ -61,7 +64,12 @@ class LockService : Service() {
     private lateinit var store: ModelStore
     private lateinit var adminComponent: android.content.ComponentName
 
-    private var detectorThread: HandlerThread? = null
+    private lateinit var detectorThread: HandlerThread
+    private lateinit var detectorHandler: Handler
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessionLock = Any()
+    private var generation = 0L
+    @Volatile private var failure: String? = null
     @Volatile private var armed = false
     @Volatile private var sampleCount = 0L
     private var rateWindowStart = 0L
@@ -116,9 +124,11 @@ class LockService : Service() {
         dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
         adminComponent = ComponentName(this, AdminReceiver::class.java)
         store = ModelStore(this)
-        store.ensureBuiltins()
+        detectorThread = HandlerThread("detector").apply { start() }
+        detectorHandler = Handler(detectorThread.looper)
         logEnabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false)
-        if (logEnabled) recordStore = DetectionRecordStore(this)
+        recordStore = DetectionRecordStore(this)
+        detectorHandler.post { recordStore?.purgeExpired() }
         startForeground(NOTIF_ID, buildNotification())
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -132,6 +142,7 @@ class LockService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification())
+        logEnabled = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)
         if (intent?.action == ACTION_REARM) {
             disarm()
             if ((getSystemService(POWER_SERVICE) as PowerManager).isInteractive) arm()
@@ -164,66 +175,82 @@ class LockService : Service() {
     override fun onDestroy() {
         disarm()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        recordExecutor.shutdown()
+        detectorThread.quitSafely()
         super.onDestroy()
     }
 
     // ---------- arm/disarm ----------
 
     private fun arm() {
-        if (!dpm.isAdminActive(adminComponent)) { updateNotification(); return }
         if (armed) return
-        val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: run {
-            log("no accelerometer"); updateNotification(); return
-        }
-        // fresh pipeline per arm: no cross-unlock contamination (v1.0 §6)
-        val model = try { store.load() } catch (e: Exception) {
-            logErr("model load failed: ${e.message}"); updateNotification(); return
-        }
-        val params = store.paramsFor(model)
-        val capturedModel = model
-        pipeline = Pipeline({ f, p -> capturedModel.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
-            if (accepted) {
-                recordStore?.record(capturedModel, params, candidate, f, capture)
-                intervene()
+        val session = synchronized(sessionLock) { ++generation }
+        detectorHandler.post {
+            if (!isCurrent(session)) return@post
+            if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("onboarded", false) ||
+                !dpm.isAdminActive(adminComponent)) { publish(session, false, null); return@post }
+            val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (accel == null) { publish(session, false, getString(R.string.notif_status_no_sensor)); return@post }
+            val model = try { store.ensureBuiltins(); store.load() } catch (e: Exception) {
+                publish(session, false, getString(R.string.detector_model_error)); return@post
             }
-        }.also {
-            it.debugLog = { s -> log(s); pushDebug(s) }
-            val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-            it.peakThreshold = prefs.getFloat(DetectionSettingsFragment.KEY_TRIGGER_GATE,
-                DetectionSettingsFragment.DEFAULT_GATE.toFloat()).toDouble()
+            if (!isCurrent(session)) return@post
+            val params = store.paramsFor(model)
+            val next = Pipeline({ f, p -> model.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
+                if (accepted) {
+                    synchronized(sessionLock) {
+                        if (generation == session && armed) intervene(model)
+                    }
+                    if (isCurrent(session) && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) {
+                        val samples = capture.toList()
+                        recordExecutor.execute {
+                            if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false))
+                                recordStore?.record(model, params, candidate, f, samples)
+                        }
+                    }
+                }
+            }.also {
+                it.debugLog = { s -> log(s); pushDebug(s) }
+                it.peakThreshold = getSharedPreferences("settings", MODE_PRIVATE).getFloat(
+                    DetectionSettingsFragment.KEY_TRIGGER_GATE, DetectionSettingsFragment.DEFAULT_GATE.toFloat()).toDouble()
+            }
+            pipeline = next
+            sampleCount = 0
+            rateWindowStart = android.os.SystemClock.elapsedRealtime()
+            val registered = sensorManager.registerListener(sensorListener, accel, SAMPLING_PERIOD_US,
+                MAX_REPORT_LATENCY_US, detectorHandler)
+            if (!isCurrent(session)) { sensorManager.unregisterListener(sensorListener); pipeline = null; return@post }
+            if (!registered) pipeline = null
+            publish(session, registered, if (registered) null else getString(R.string.detector_sensor_error))
         }
-        detectorThread = HandlerThread("detector").apply { start() }
-        sampleCount = 0
-        rateWindowStart = android.os.SystemClock.elapsedRealtime()
-        log("armed: sensor=${accel.name} model=${model.slug} params=$params gate=${pipeline?.peakThreshold}")
-        sensorManager.registerListener(
-            sensorListener, accel, SAMPLING_PERIOD_US, MAX_REPORT_LATENCY_US,
-            android.os.Handler(detectorThread!!.looper)
-        )
-        armed = true
-        armedNow = true
-        updateNotification()
+    }
+
+    private val recordExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun isCurrent(session: Long) = synchronized(sessionLock) { generation == session }
+    private fun publish(session: Long, active: Boolean, reason: String?) {
+        synchronized(sessionLock) {
+            if (generation != session) return
+            armed = active
+            armedNow = active
+            failure = reason
+        }
+        mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
     }
 
     private fun disarm() {
-        if (!armed) return
-        armed = false
-        armedNow = false
-        log("disarmed")
-        sensorManager.unregisterListener(sensorListener)
-        val pendingWork = pipeline?.onDisarm() ?: true
-        if (pendingWork) {
-            // pending evaluation: skip raw clear; thread finishes it (v1.0 §7.6)
+        synchronized(sessionLock) { generation++; armed = false; armedNow = false; failure = null }
+        detectorHandler.post {
+            sensorManager.unregisterListener(sensorListener)
+            pipeline?.onDisarm()
+            pipeline = null
         }
-        detectorThread?.quitSafely()
-        detectorThread = null
-        pipeline = null
         updateNotification()
+        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))
     }
 
     // ---------- intervention (v1.0 §8) ----------
 
-    private fun intervene() {
+    private fun intervene(model: ModelStore.Loaded) {
         if (!dpm.isAdminActive(adminComponent)) return
         val kg = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
         if (!kg.isDeviceSecure || kg.isDeviceLocked) return
@@ -232,7 +259,7 @@ class LockService : Service() {
             v.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
             dpm.lockNow()
             log("locked: snatch verdict accepted")
-            alertNotification()
+            alertNotification(model)
         } catch (e: Exception) {
             logErr("lockNow failed", e)
         }
@@ -273,6 +300,7 @@ class LockService : Service() {
                 getString(R.string.notif_status_no_sensor)
             !dpm.isAdminActive(adminComponent) ->
                 getString(R.string.notif_status_inactive, getString(R.string.main_status_reason_admin))
+            failure != null -> failure!!
             else -> if (armed) getString(R.string.notif_status_active) else getString(R.string.notif_status_disarmed)
         }
         return Notification.Builder(this, CHANNEL_STATUS)
@@ -284,15 +312,14 @@ class LockService : Service() {
             .build()
     }
 
-    private fun alertNotification() {
+    private fun alertNotification(model: ModelStore.Loaded) {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        val model = try { store.load() } catch (_: Exception) { null }
         val n = Notification.Builder(this, CHANNEL_ALERT)
             .setSmallIcon(android.R.drawable.ic_secure)
             .setContentTitle(getString(R.string.notif_lock_title))
             .setContentText(
                 getString(R.string.notif_lock_text,
-                    model?.name ?: "?", model?.slug ?: "?", model?.hash ?: "?")
+                    model.name, model.slug, model.hash)
             )
             .build()
         nm.notify(2, n)
