@@ -177,13 +177,15 @@ class ModelStore(private val context: Context) {
     data class SelectedModel(val model: Loaded, val fallbackReason: String?)
 
     // Never changes the stored selection; callers can report the fallback to the user.
-    fun loadSelected(): SelectedModel {
-        val selected = selectedSlug
+    fun loadSelected(
+        selected: String = selectedSlug,
+        resolve: (String) -> Loaded = { load(slug = it) },
+    ): SelectedModel {
         return try {
-            SelectedModel(load(slug = selected), null)
+            SelectedModel(resolve(selected), null)
         } catch (e: Exception) {
             if (selected == DEFAULT_SLUG) throw e
-            SelectedModel(load(slug = DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
+            SelectedModel(resolve(DEFAULT_SLUG), "Could not load $selected: ${e.message ?: "invalid model"}")
         }
     }
 

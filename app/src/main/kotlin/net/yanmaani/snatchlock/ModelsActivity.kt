@@ -58,17 +58,10 @@ class ModelsFragment : PreferenceFragmentCompat() {
                 val selected = local.selectedSlug
                 val results = local.listSlugs().associateWith { slug -> runCatching { local.load(slug = slug) } }
                 val rows = results.map { (slug, result) -> Row(slug, result.getOrNull()) }
-                fun load(slug: String) = results[slug] ?: runCatching { local.load(slug = slug) }
                 val effective = runCatching {
-                    val chosen = load(selected)
-                    chosen.fold(
-                        onSuccess = { ModelStore.SelectedModel(it, null) },
-                        onFailure = { error ->
-                            if (selected == ModelStore.DEFAULT_SLUG) throw error
-                            ModelStore.SelectedModel(load(ModelStore.DEFAULT_SLUG).getOrThrow(),
-                                "Could not load $selected: ${error.message ?: "invalid model"}")
-                        }
-                    )
+                    local.loadSelected(selected) { slug ->
+                        (results[slug] ?: runCatching { local.load(slug = slug) }).getOrThrow()
+                    }
                 }
                 Triple(selected, rows, effective)
             }
