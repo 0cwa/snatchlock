@@ -515,7 +515,12 @@ baseline. See SPEC-v1.1.md for the shipped files and NOTICE.md for their provena
 #### 7.6 Verdict handling
 
 - Schedule evaluation at `t_peak + 3000 ms` (Handler.postDelayed on detector
-  thread) at stage-1 acceptance time; store the candidate and the ring-buffer
+  thread) at stage-1 acceptance time. Hold a `PARTIAL_WAKE_LOCK` for each
+  scheduled detector callback, with a timeout of its delay plus 250 ms, capped
+  at 4500 ms; release it when the callback finishes. This keeps the CPU awake
+  so the uptime-based Handler delay tracks the elapsedRealtime deadline through
+  suspend. A canceled/stale callback still releases its own lock when dispatched
+  or when the timeout expires. Store the candidate and the ring-buffer
   start/end ts the evaluation needs (`t_peak − 3015 … t_peak + 1985`).
 - On evaluation: run §7.2 gates → §7.3 → §7.4 against the LIVE buffer (no
   copy is needed — the §6 eviction horizon, 7 s, guarantees every sample the
@@ -540,6 +545,12 @@ baseline. See SPEC-v1.1.md for the shipped files and NOTICE.md for their provena
   anyway.
 - Positive verdict → `Intervention` (§8). Negative → increment counters, done.
 - Do not cancel `postDelayed` on screen-off.
+- Timing is bounded for ordinary callback dispatch by the timed wake lock, but
+  Android does not provide a hard real-time guarantee: scheduler/Handler queue
+  contention can delay execution, and the one-second POST-tail retry cap can
+  still reject if the batched sensor tail has not arrived. The wake lock expires
+  even if a callback stalls, so no detector deadline can hold the CPU awake
+  indefinitely.
 
 ### 8. Intervention — locking the device (exact API usage)
 
