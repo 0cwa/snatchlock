@@ -57,8 +57,10 @@ class SettingsFragment : PreferenceFragmentCompat() {
             records.isChecked = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("records", false)
             records.setOnPreferenceChangeListener { _, newValue ->
-                ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
-                    .putBoolean("records", newValue == true).apply()
+                synchronized(DetectionRecordStore.consentLock) {
+                    ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                        .putBoolean("records", newValue == true).apply()
+                }
                 ctx.startForegroundService(Intent(ctx, LockService::class.java).setAction(LockService.ACTION_REARM))
                 true
             }

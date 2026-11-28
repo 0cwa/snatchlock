@@ -101,6 +101,7 @@ class MainFragment : Fragment() {
         v.findViewById<TextView>(R.id.main_hero_sub).text = when {
             !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_no_accelerometer)
             !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_reason_admin)
+            LockService.statusMessage != null -> LockService.statusMessage
             LockService.armedNow -> ctx.getString(R.string.notif_status_active)
             else -> ctx.getString(R.string.detector_inactive)
         }

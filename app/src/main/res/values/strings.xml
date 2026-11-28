@@ -88,4 +88,5 @@
     <string name="detector_model_error">Not active: model could not be loaded</string>
     <string name="detector_sensor_error">Not active: accelerometer registration failed</string>
     <string name="detector_inactive">Detector is not active</string>
+    <string name="detector_fallback">Selected model unavailable; using %1$s</string>
 </resources>

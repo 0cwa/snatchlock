@@ -41,6 +41,8 @@ class LockService : Service() {
         const val ACTION_REARM = "net.yanmaani.snatchlock.REARM"
 
         // Live diagnostics for the sensor-check screen (same process).
+        @Volatile var statusMessage: String? = null
+            private set
         @Volatile var armedNow: Boolean = false
             private set
         // Capture runs only while the sensor-check screen is in the foreground.
@@ -75,12 +77,12 @@ class LockService : Service() {
     private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
     private var recordStore: DetectionRecordStore? = null
-    private var logEnabled = false
+    @Volatile private var logEnabled = false
 
     // Detection records doubles as the log switch: off = nothing written to
     // the system log.
-    private fun log(msg: String) { if (logEnabled) Log.i(TAG, msg) }
-    private fun logErr(msg: String, e: Exception? = null) { if (logEnabled) Log.e(TAG, msg, e) }
+    private fun log(msg: String) { if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) Log.i(TAG, msg) }
+    private fun logErr(msg: String, e: Exception? = null) { if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) Log.e(TAG, msg, e) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -128,7 +130,7 @@ class LockService : Service() {
         detectorHandler = Handler(detectorThread.looper)
         logEnabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("records", false)
         recordStore = DetectionRecordStore(this)
-        detectorHandler.post { recordStore?.purgeExpired() }
+        recordExecutor.execute { recordStore?.purgeExpired() }
         startForeground(NOTIF_ID, buildNotification())
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -143,6 +145,7 @@ class LockService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification())
         logEnabled = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)
+        if (!logEnabled) recordExecutor.execute { recordStore?.clear() }
         if (intent?.action == ACTION_REARM) {
             disarm()
             if ((getSystemService(POWER_SERVICE) as PowerManager).isInteractive) arm()
@@ -175,7 +178,7 @@ class LockService : Service() {
     override fun onDestroy() {
         disarm()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
-        recordExecutor.shutdown()
+        detectorHandler.post { recordExecutor.shutdown() }
         detectorThread.quitSafely()
         super.onDestroy()
     }
@@ -191,10 +194,11 @@ class LockService : Service() {
                 !dpm.isAdminActive(adminComponent)) { publish(session, false, null); return@post }
             val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             if (accel == null) { publish(session, false, getString(R.string.notif_status_no_sensor)); return@post }
-            val model = try { store.ensureBuiltins(); store.load() } catch (e: Exception) {
+            val selected = try { store.ensureBuiltins(); store.loadSelected() } catch (e: Exception) {
                 publish(session, false, getString(R.string.detector_model_error)); return@post
             }
             if (!isCurrent(session)) return@post
+            val model = selected.model
             val params = store.paramsFor(model)
             val next = Pipeline({ f, p -> model.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
                 if (accepted) {
@@ -221,7 +225,7 @@ class LockService : Service() {
                 MAX_REPORT_LATENCY_US, detectorHandler)
             if (!isCurrent(session)) { sensorManager.unregisterListener(sensorListener); pipeline = null; return@post }
             if (!registered) pipeline = null
-            publish(session, registered, if (registered) null else getString(R.string.detector_sensor_error))
+            publish(session, registered, if (registered) selected.fallbackReason?.let { getString(R.string.detector_fallback, model.name) } else getString(R.string.detector_sensor_error))
         }
     }
 
@@ -233,12 +237,13 @@ class LockService : Service() {
             armed = active
             armedNow = active
             failure = reason
+            statusMessage = reason
         }
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
     }
 
     private fun disarm() {
-        synchronized(sessionLock) { generation++; armed = false; armedNow = false; failure = null }
+        synchronized(sessionLock) { generation++; armed = false; armedNow = false; failure = null; statusMessage = null }
         detectorHandler.post {
             sensorManager.unregisterListener(sensorListener)
             pipeline?.onDisarm()
