@@ -45,6 +45,7 @@ fun peakBucket(m: Double): Double =
 class Pipeline(
     private val model: Model,
     private val params: Map<String, Double> = emptyMap(),
+    private val schedule: (deadlineMs: Double, task: () -> Unit) -> Unit = { _, _ -> },
     private val onVerdict: (Candidate, Map<String, Double>, Boolean, List<Sample>) -> Unit,
 ) {
     val raw = RingBuffer()
@@ -63,7 +64,7 @@ class Pipeline(
     private fun dbg(s: String) { debugLog?.invoke(s) }
     private var lastTriggerT = Double.NEGATIVE_INFINITY
     private val armed = ArrayDeque<Candidate>()   // phase A: awaiting scan
-    private val scanned = ArrayDeque<Candidate>() // awaiting evaluation
+    private val pendingEvaluations = mutableSetOf<Candidate>()
 
     fun onSample(s: Sample) {
         if (!raw.add(s)) return // non-monotonic dropped, counter in buffer
@@ -79,7 +80,10 @@ class Pipeline(
                 val scannedC = scan(c)
                 scans++
                 if (scannedC != null) {
-                    candidates++; scanned.add(scannedC)
+                    candidates++; pendingEvaluations.add(scannedC)
+                    schedule(scannedC.tPeak + PipelineConfig.EVAL_AT_MS) {
+                        evaluateAtDeadline(scannedC, scannedC.tPeak + PipelineConfig.EVAL_AT_MS)
+                    }
                     dbg("scan ok: peak=${fmt(c.peakMag)} maxD1=${fmt(scannedC.maxFirstDeriv)} minD2=${fmt(scannedC.minSecondDeriv)} maxD2=${fmt(scannedC.maxSecondDeriv)}")
                 } else {
                     dbg("scan reject: peak=${fmt(c.peakMag)} maxD1=${fmt(c.maxFirstDeriv)} minD2=${fmt(c.minSecondDeriv)} maxD2=${fmt(c.maxSecondDeriv)}")
@@ -97,13 +101,20 @@ class Pipeline(
             dbg("trigger armed: peak=${fmt(s.mag)} (gate ${fmt(peakThreshold)})")
         }
 
-        // Evaluation: readiness whenever POST tail is delivered.
-        val evalNow = scanned.toList()
-        scanned.clear()
-        for (c in evalNow) {
-            if (s.t >= c.tPeak + PipelineConfig.POST_END_MS) evaluate(c)
-            else scanned.add(c)
+    }
+
+    private fun evaluateAtDeadline(c: Candidate, deadline: Double) {
+        if (c !in pendingEvaluations) return
+        val last = raw.samples.lastOrNull()?.t ?: Double.NEGATIVE_INFINITY
+        val tail = c.tPeak + PipelineConfig.POST_END_MS
+        if (last < tail && deadline < c.tPeak + PipelineConfig.EVAL_AT_MS + 1000.0) {
+            schedule(minOf(deadline + 20.0, c.tPeak + PipelineConfig.EVAL_AT_MS + 1000.0)) {
+                evaluateAtDeadline(c, deadline + 20.0)
+            }
+            return
         }
+        pendingEvaluations.remove(c)
+        evaluate(c)
     }
 
     // §7.1 derivative scan over raw samples in [t-20, t+1000].
@@ -217,7 +228,7 @@ class Pipeline(
 
     // Called on disarm (v1.0 §6/§7.6): keep pending work, clear raw only if
     // nothing pending. The Android layer decides persistence details.
-    private val hasPending get() = armed.isNotEmpty() || scanned.isNotEmpty()
+    private val hasPending get() = armed.isNotEmpty() || pendingEvaluations.isNotEmpty()
     fun onDisarm(): Boolean =
         if (!hasPending) { raw.clear(); true } else false
 }

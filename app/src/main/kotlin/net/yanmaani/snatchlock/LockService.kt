@@ -84,7 +84,7 @@ class LockService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> disarm()
+                Intent.ACTION_SCREEN_OFF -> disarm(preservePending = true)
                 Intent.ACTION_SCREEN_ON -> arm()
                 Intent.ACTION_USER_PRESENT -> arm()
             }
@@ -197,10 +197,15 @@ class LockService : Service() {
             if (!isCurrent(session)) return@post
             val model = selected.model
             val params = store.paramsFor(model)
-            val next = Pipeline({ f, p -> model.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
+            lateinit var next: Pipeline
+            next = Pipeline({ f, p -> model.evaluate(f, p) }, params,
+                schedule = { deadlineMs, task ->
+                    val delayMs = (deadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0.0)
+                    detectorHandler.postDelayed({ if (pipeline === next) task() }, delayMs.toLong())
+                }) { candidate, f, accepted, capture ->
                 if (accepted) {
                     synchronized(sessionLock) {
-                        if (generation == session && detectorStatus.armed) intervene(model)
+                        if (generation == session && pipeline === next) intervene(model)
                     }
                     if (isCurrent(session) && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) {
                         val samples = capture.toList()
@@ -236,12 +241,15 @@ class LockService : Service() {
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
     }
 
-    private fun disarm() {
-        synchronized(sessionLock) { generation++; detectorStatus = DetectorStatus(false, null) }
+    private fun disarm(preservePending: Boolean = false) {
+        synchronized(sessionLock) {
+            if (!preservePending) generation++
+            detectorStatus = DetectorStatus(false, null)
+        }
         detectorHandler.post {
             sensorManager.unregisterListener(sensorListener)
-            pipeline?.onDisarm()
-            pipeline = null
+            val cleared = pipeline?.onDisarm() ?: true
+            if (!preservePending || cleared) pipeline = null
         }
         updateNotification()
         sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))

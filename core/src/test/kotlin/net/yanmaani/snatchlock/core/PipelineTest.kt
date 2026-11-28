@@ -27,7 +27,8 @@ class PipelineTest {
     fun syntheticSnatchTriggersAndScans() {
         val m = Model { _, _ -> true }
         var accepted: Boolean? = null
-        val p = Pipeline(m, emptyMap()) { _, f, acc, _ ->
+        val deadlines = mutableListOf<() -> Unit>()
+        val p = Pipeline(m, emptyMap(), schedule = { _, task -> deadlines += task }) { _, f, acc, _ ->
             accepted = acc
             verdicts += acc to f
         }
@@ -36,6 +37,8 @@ class PipelineTest {
             p.onSample(snatchSignal(t))
             t += 20.0
         }
+        assertTrue(verdicts.isEmpty(), "POST_END samples must not trigger evaluation before the deadline callback")
+        deadlines.toList().forEach { it() }
         assertTrue(p.candidates >= 1, "trigger+scan should produce a candidate (samples=${p.samples} triggers=${p.triggers} scans=${p.scans})")
         // The accept path must actually run end-to-end: gates + features + model.
         assertTrue(accepted == true, "verdict must be ACCEPT (accepted=$accepted verdicts=${verdicts.size})")
@@ -66,12 +69,27 @@ class PipelineTest {
     fun modelErrorCountsAsReject() {
         val boom = Model { _, _ -> error("bad model") }
         var rejected = false
-        val p = Pipeline(boom, emptyMap()) { _, _, acc, _ -> if (!acc) rejected = true }
+        val deadlines = mutableListOf<() -> Unit>()
+        val p = Pipeline(boom, emptyMap(), schedule = { _, task -> deadlines += task }) { _, _, acc, _ -> if (!acc) rejected = true }
         var t = 0.0
         while (t <= 5200.0) {
             p.onSample(snatchSignal(t)); t += 20.0
         }
+        deadlines.toList().forEach { it() }
         assertTrue(p.candidates >= 1)
         assertTrue(rejected, "model exception must surface as REJECT verdict")
+    }
+
+    @Test
+    fun missingPostTailRetriesOnlyWithinBound() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var verdictCount = 0
+        val p = Pipeline(Model { _, _ -> true }, emptyMap(), schedule = { _, task -> tasks.addLast(task) }) { _, _, _, _ ->
+            verdictCount++
+        }
+        var t = 0.0
+        while (t <= 3980.0) { p.onSample(snatchSignal(t)); t += 20.0 }
+        while (tasks.isNotEmpty()) tasks.removeFirst().invoke()
+        assertEquals(1, verdictCount, "a missing POST tail must eventually produce one bounded reject")
     }
 }
