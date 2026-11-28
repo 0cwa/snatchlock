@@ -95,14 +95,15 @@ class MainFragment : Fragment() {
     private fun refresh() {
         val v = view ?: return
         val ctx = requireContext()
+        val status = LockService.detectorStatus
         v.findViewById<TextView>(R.id.main_hero_title).text = getString(
-            if (LockService.armedNow && PermChecks.adminActive(ctx))
+            if (status.armed && PermChecks.adminActive(ctx))
                 R.string.main_hero_protected else R.string.main_hero_inactive)
         v.findViewById<TextView>(R.id.main_hero_sub).text = when {
             !PermChecks.hasAccel(ctx) -> ctx.getString(R.string.main_no_accelerometer)
             !PermChecks.adminActive(ctx) -> ctx.getString(R.string.main_status_reason_admin)
-            LockService.statusMessage != null -> LockService.statusMessage
-            LockService.armedNow -> ctx.getString(R.string.notif_status_active)
+            status.message != null -> status.message
+            status.armed -> ctx.getString(R.string.notif_status_active)
             else -> ctx.getString(R.string.detector_inactive)
         }
         val warn = !PermChecks.rows(ctx).all { it.granted() }

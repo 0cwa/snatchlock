@@ -41,9 +41,8 @@ class LockService : Service() {
         const val ACTION_REARM = "net.yanmaani.snatchlock.REARM"
 
         // Live diagnostics for the sensor-check screen (same process).
-        @Volatile var statusMessage: String? = null
-            private set
-        @Volatile var armedNow: Boolean = false
+        data class DetectorStatus(val armed: Boolean, val message: String?)
+        @Volatile var detectorStatus = DetectorStatus(false, null)
             private set
         // Capture runs only while the sensor-check screen is in the foreground.
         @Volatile var debugCapture: Boolean = false
@@ -71,8 +70,6 @@ class LockService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionLock = Any()
     private var generation = 0L
-    @Volatile private var failure: String? = null
-    @Volatile private var armed = false
     @Volatile private var sampleCount = 0L
     private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
@@ -99,7 +96,7 @@ class LockService : Service() {
             // Sensor callbacks already run on the detector HandlerThread (the
             // Handler passed to registerListener), so pipeline mutation stays
             // single-writer without a hand-off queue.
-            if (!armed) return
+            if (!detectorStatus.armed) return
             sampleCount++
             if (sampleCount % 500 == 0L) {
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -186,7 +183,7 @@ class LockService : Service() {
     // ---------- arm/disarm ----------
 
     private fun arm() {
-        if (armed) return
+        if (detectorStatus.armed) return
         val session = synchronized(sessionLock) { ++generation }
         detectorHandler.post {
             if (!isCurrent(session)) return@post
@@ -203,7 +200,7 @@ class LockService : Service() {
             val next = Pipeline({ f, p -> model.evaluate(f, p) }, params) { candidate, f, accepted, capture ->
                 if (accepted) {
                     synchronized(sessionLock) {
-                        if (generation == session && armed) intervene(model)
+                        if (generation == session && detectorStatus.armed) intervene(model)
                     }
                     if (isCurrent(session) && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("records", false)) {
                         val samples = capture.toList()
@@ -234,16 +231,13 @@ class LockService : Service() {
     private fun publish(session: Long, active: Boolean, reason: String?) {
         synchronized(sessionLock) {
             if (generation != session) return
-            armed = active
-            armedNow = active
-            failure = reason
-            statusMessage = reason
+            detectorStatus = DetectorStatus(active, reason)
         }
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
     }
 
     private fun disarm() {
-        synchronized(sessionLock) { generation++; armed = false; armedNow = false; failure = null; statusMessage = null }
+        synchronized(sessionLock) { generation++; detectorStatus = DetectorStatus(false, null) }
         detectorHandler.post {
             sensorManager.unregisterListener(sensorListener)
             pipeline?.onDisarm()
@@ -300,13 +294,14 @@ class LockService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val status = detectorStatus
         val text = when {
             sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null ->
                 getString(R.string.notif_status_no_sensor)
             !dpm.isAdminActive(adminComponent) ->
                 getString(R.string.notif_status_inactive, getString(R.string.main_status_reason_admin))
-            failure != null -> failure!!
-            else -> if (armed) getString(R.string.notif_status_active) else getString(R.string.notif_status_disarmed)
+            status.message != null -> status.message
+            else -> if (status.armed) getString(R.string.notif_status_active) else getString(R.string.notif_status_disarmed)
         }
         return Notification.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(android.R.drawable.ic_secure)

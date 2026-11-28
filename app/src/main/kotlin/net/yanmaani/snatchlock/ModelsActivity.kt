@@ -56,10 +56,21 @@ class ModelsFragment : PreferenceFragmentCompat() {
             val local = ModelStore(context)
             val result = runCatching {
                 val selected = local.selectedSlug
-                val rows = local.listSlugs().map { slug ->
-                    Row(slug, try { local.load(slug = slug) } catch (_: Exception) { null })
+                val results = local.listSlugs().associateWith { slug -> runCatching { local.load(slug = slug) } }
+                val rows = results.map { (slug, result) -> Row(slug, result.getOrNull()) }
+                fun load(slug: String) = results[slug] ?: runCatching { local.load(slug = slug) }
+                val effective = runCatching {
+                    val chosen = load(selected)
+                    chosen.fold(
+                        onSuccess = { ModelStore.SelectedModel(it, null) },
+                        onFailure = { error ->
+                            if (selected == ModelStore.DEFAULT_SLUG) throw error
+                            ModelStore.SelectedModel(load(ModelStore.DEFAULT_SLUG).getOrThrow(),
+                                "Could not load $selected: ${error.message ?: "invalid model"}")
+                        }
+                    )
                 }
-                Triple(selected, rows, runCatching { local.loadSelected() })
+                Triple(selected, rows, effective)
             }
             activity?.runOnUiThread {
                 if (!isAdded || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || request != generation) return@runOnUiThread
@@ -215,20 +226,23 @@ class ModelsFragment : PreferenceFragmentCompat() {
     }
 
     private var importThread: Thread? = null
+    private fun cancelImport() {
+        importThread?.interrupt()
+        importCancellation?.let { cancellation -> Thread { runCatching { cancellation.cancel() } }.start() }
+        importCancellation = null
+    }
     override fun onPause() {
         generation++
         lifecycleGeneration++
         pendingImport = null
-        importThread?.interrupt()
-        importCancellation?.let { cancellation -> Thread { runCatching { cancellation.cancel() } }.start() }
+        cancelImport()
         super.onPause()
     }
 
     override fun onDestroy() {
         generation++
         modelExecutor.shutdownNow()
-        importThread?.interrupt()
-        importCancellation?.let { cancellation -> Thread { runCatching { cancellation.cancel() } }.start() }
+        cancelImport()
         super.onDestroy()
     }
 }
