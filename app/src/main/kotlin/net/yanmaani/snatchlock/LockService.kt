@@ -27,6 +27,7 @@ import android.content.ComponentName
 import android.util.Log
 import net.yanmaani.snatchlock.core.Pipeline
 import net.yanmaani.snatchlock.core.Sample
+import net.yanmaani.snatchlock.core.SensorRegistrationIntent
 import net.yanmaani.snatchlock.core.VerdictLockGate
 import net.yanmaani.snatchlock.model.ModelStore
 
@@ -71,6 +72,9 @@ class LockService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionLock = Any()
     private val verdictGate = VerdictLockGate()
+    private val registrationIntent = SensorRegistrationIntent()
+    // Accessed only on the detector thread.
+    private var registeredRequest: Long? = null
     @Volatile private var sampleCount = 0L
     private var rateWindowStart = 0L
     @Volatile private var pipeline: Pipeline? = null
@@ -185,24 +189,36 @@ class LockService : Service() {
 
     private fun arm() {
         if (detectorStatus.armed) return
-        val session = synchronized(sessionLock) { verdictGate.startSession() }
+        val (session, registrationRequest) = synchronized(sessionLock) {
+            verdictGate.startSession() to registrationIntent.requestArm()
+        }
         detectorHandler.post {
-            if (!isCurrent(session)) return@post
+            if (!isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return@post
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("onboarded", false) ||
-                !dpm.isAdminActive(adminComponent)) { publish(session, false, null); return@post }
+                !dpm.isAdminActive(adminComponent)) { publish(session, registrationRequest, false, null); return@post }
             val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            if (accel == null) { publish(session, false, getString(R.string.notif_status_no_sensor)); return@post }
+            if (accel == null) { publish(session, registrationRequest, false, getString(R.string.notif_status_no_sensor)); return@post }
             val selected = try { store.ensureBuiltins(); store.loadSelected() } catch (e: Exception) {
-                publish(session, false, getString(R.string.detector_model_error)); return@post
+                publish(session, registrationRequest, false, getString(R.string.detector_model_error)); return@post
             }
-            if (!isCurrent(session)) return@post
+            if (!isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return@post
             val model = selected.model
             val params = store.paramsFor(model)
             lateinit var next: Pipeline
             next = Pipeline({ f, p -> model.evaluate(f, p) }, params,
                 schedule = { deadlineMs, task ->
                     val delayMs = (deadlineMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0.0)
-                    detectorHandler.postDelayed({ if (pipeline === next) task() }, delayMs.toLong())
+                    val wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:verdict")
+                    // Keep the CPU awake through the elapsedRealtime deadline callback, with
+                    // a small bounded margin for Handler dispatch. The pipeline's final retry
+                    // is capped at one second after its nominal deadline (§7.6).
+                    wakeLock.acquire((delayMs.toLong() + 250L).coerceIn(250L, 4_500L))
+                    val posted = detectorHandler.postDelayed({
+                        try { if (pipeline === next) task() }
+                        finally { if (wakeLock.isHeld) wakeLock.release() }
+                    }, delayMs.toLong())
+                    if (!posted && wakeLock.isHeld) wakeLock.release()
                 }) { candidate, f, accepted, capture ->
                 if (accepted) {
                     synchronized(sessionLock) {
@@ -233,29 +249,42 @@ class LockService : Service() {
             rateWindowStart = android.os.SystemClock.elapsedRealtime()
             val registered = sensorManager.registerListener(sensorListener, accel, SAMPLING_PERIOD_US,
                 MAX_REPORT_LATENCY_US, detectorHandler)
-            if (!isCurrent(session)) { sensorManager.unregisterListener(sensorListener); pipeline = null; return@post }
+            registeredRequest = if (registered) registrationRequest else null
+            if (!isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) {
+                sensorManager.unregisterListener(sensorListener)
+                registeredRequest = null
+                pipeline = null
+                return@post
+            }
             if (!registered) pipeline = null
-            publish(session, registered, if (registered) selected.fallbackReason?.let { getString(R.string.detector_fallback, model.name) } else getString(R.string.detector_sensor_error))
+            publish(session, registrationRequest, registered, if (registered) selected.fallbackReason?.let { getString(R.string.detector_fallback, model.name) } else getString(R.string.detector_sensor_error))
         }
     }
 
     private val recordExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private fun isCurrent(session: Long) = verdictGate.isCurrent(session)
-    private fun publish(session: Long, active: Boolean, reason: String?) {
+    private fun publish(session: Long, registrationRequest: Long, active: Boolean, reason: String?) {
         synchronized(sessionLock) {
-            if (!verdictGate.isCurrent(session)) return
+            if (!verdictGate.isCurrent(session) || !registrationIntent.mayRegister(registrationRequest)) return
             detectorStatus = DetectorStatus(active, reason)
         }
         mainHandler.post { updateNotification(); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)) }
     }
 
     private fun disarm(preservePending: Boolean = false) {
-        synchronized(sessionLock) {
+        val registrationRequest = synchronized(sessionLock) {
             if (!preservePending) verdictGate.cancelSession()
             detectorStatus = DetectorStatus(false, null)
+            registrationIntent.requestDisarm()
         }
         detectorHandler.post {
-            sensorManager.unregisterListener(sensorListener)
+            // Remove the registration that predates this disarm. A newer
+            // screen-on request may already be queued, but FIFO handler order
+            // lets that request register again after cleanup.
+            if (registeredRequest != null && registeredRequest!! < registrationRequest) {
+                sensorManager.unregisterListener(sensorListener)
+                registeredRequest = null
+            }
             val cleared = pipeline?.onDisarm(preservePending) ?: true
             if (!preservePending || cleared) pipeline = null
         }
