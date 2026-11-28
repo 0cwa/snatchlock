@@ -5,5 +5,7 @@ import android.content.Context
 import android.content.Intent
 
 class AdminReceiver : DeviceAdminReceiver() {
-    // force-lock only; SPEC v1.0 §2.
+    override fun onDisabled(context: Context, intent: Intent) {
+        context.stopService(Intent(context, net.yanmaani.snatchlock.LockService::class.java))
+    }
 }

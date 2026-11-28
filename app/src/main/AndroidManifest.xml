@@ -40,9 +40,12 @@
                 android:value="theft_detection"/>
         </service>
 
+        <receiver android:name=".RecordCleanupReceiver" android:exported="false"/>
+
         <receiver android:name=".receivers.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
 
